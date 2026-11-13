@@ -588,6 +588,17 @@ class SeerrHttpClient {
     return response.data as List<dynamic>;
   }
 
+  /// Same-origin scraper picker base (`/picker/api`): web is same-origin; native hits the stack's
+  /// `:5056`. Mirrors PickerService so smart search reuses the scraper the picker already talks to.
+  String _pickerApiBase() {
+    if (kIsWeb) return '${Uri.base.origin}/picker/api';
+    final uri = Uri.tryParse(proxyConfig.jellyfinBaseUrl);
+    if (uri != null && uri.hasScheme && uri.host.isNotEmpty) {
+      return '${uri.scheme}://${uri.host}:5056/picker/api';
+    }
+    return '${proxyConfig.jellyfinBaseUrl}/picker/api';
+  }
+
   Future<Map<String, dynamic>> search(
     String query, {
     String? mediaType,
@@ -595,6 +606,28 @@ class SeerrHttpClient {
     int offset = 0,
   }) async {
     final page = (offset ~/ limit) + 1;
+
+    // Smart search first: the scraper endpoint retries spelling/transliteration variants when the raw
+    // query is empty (the Moonfin plugin's /search is a strict TMDB multi-search — one wrong letter,
+    // e.g. "kolamaavu kokila", returns zero). It returns the identical Jellyseerr shape. Any failure
+    // (scraper unreachable / non-200 / unexpected body) silently falls back to the plugin search, so
+    // search never hard-fails. Skipped only when a specific mediaType filter is asked for.
+    if (mediaType == null) {
+      try {
+        final smartUrl =
+            '${_pickerApiBase()}/seerr/search?query=${_encodeQueryValue(query)}&page=$page';
+        final smart = await _dio.get(
+          smartUrl,
+          options: Options(headers: {'X-Jellyfin-Token': proxyConfig.jellyfinToken}),
+        );
+        if (smart.statusCode == 200 && smart.data is Map<String, dynamic>) {
+          return smart.data as Map<String, dynamic>;
+        }
+      } catch (_) {
+        // fall through to the plugin search below
+      }
+    }
+
     var url = '${_apiUrl('search')}?query=${_encodeQueryValue(query)}&page=$page';
     if (mediaType != null) {
       url += '&type=${Uri.encodeComponent(mediaType)}';
