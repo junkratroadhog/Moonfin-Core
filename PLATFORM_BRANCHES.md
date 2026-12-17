@@ -66,7 +66,14 @@ you add a platform-only override.
   on `main`; do not move them to platform branches.
 
 ### `android` branch overrides
-- _(none yet — add entries as you create them, e.g. `android/app/build.gradle`, `AndroidManifest.xml`)_
+- **In-app updater (native install side).** The shared updater lives on `main`
+  (`lib/data/services/update/*`, `TerfinUpdateService` → `MethodChannel('moonfin/updater')`); the Android
+  install half is here:
+  - `AndroidManifest.xml` — `REQUEST_INSTALL_PACKAGES` permission + a `${applicationId}.updateprovider`
+    FileProvider (shares the downloaded APK with the system package installer).
+  - `res/xml/update_file_paths.xml` — FileProvider paths (cache/files dirs).
+  - `UpdateInstaller.kt` + a `MethodChannel('moonfin/updater')` registration in `MainActivity.kt` —
+    fires the `ACTION_VIEW` install intent for the APK the Dart side downloaded + sha256-verified.
 
 ### `web` branch overrides
 - _(none yet — e.g. `web/index.html`, canvaskit config)_

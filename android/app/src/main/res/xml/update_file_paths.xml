@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Exposes the app cache/files dirs (where Dart's getTemporaryDirectory() writes
+     the downloaded APK) to the ${applicationId}.updateprovider FileProvider so the
+     package installer can read it. -->
+<paths>
+    <cache-path name="updates" path="." />
+    <files-path name="files" path="." />
+    <external-cache-path name="ext-updates" path="." />
+</paths>

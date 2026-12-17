@@ -393,6 +393,13 @@ class MainActivity : AudioServiceActivity(), GamepadsCompatibleActivity {
             DeviceStorageHelper.CHANNEL,
         ).setMethodCallHandler(DeviceStorageHelper())
 
+        // In-app updater: installs an APK the Flutter side downloaded + verified
+        // from the terfin build server (see UpdateInstaller + TerfinUpdateService).
+        MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            UpdateInstaller.CHANNEL,
+        ).setMethodCallHandler(UpdateInstaller(this))
+
         val exitHistory = ProcessExitHistory.get(this)
         MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger,
