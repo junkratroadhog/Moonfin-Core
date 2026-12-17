@@ -148,6 +148,24 @@ class HomeScreen extends StatelessWidget {
       _ContentRowsState._homeRowImageTypeForRow(row, prefs);
 
   @visibleForTesting
+  static String? resolveRowImageUrl(
+    AggregatedItem item,
+    ImageApi imageApi,
+    ImageType imageType,
+  ) => _ContentRowsState._resolveRowImageUrl(
+    item,
+    imageApi,
+    200,
+    imageType,
+    false,
+    1,
+  );
+
+  @visibleForTesting
+  static bool showsCalendarSeeAll(HomeRow row, UserPreferences prefs) =>
+      _ContentRowsState._showsCalendarSeeAll(row, prefs);
+
+  @visibleForTesting
   static Widget topBackdrop(Widget backdrop) =>
       const _Backdrop(blurAmount: 0)._top(backdrop);
 
@@ -203,12 +221,14 @@ class _HomeShellState extends State<_HomeShell>
   bool _lastEnableRadarrCalendar = false;
   bool _lastEnableSonarrCalendar = false;
   bool _lastMergeRadarrSonarrCalendars = false;
-  bool _lastRadarrCalendarShowCinema = true;
+  bool _lastRadarrCalendarShowCinema = false;
   bool _lastRadarrCalendarShowDigital = true;
   bool _lastRadarrCalendarShowPhysical = true;
   bool _lastRadarrCalendarShowDate = true;
   bool _lastSonarrCalendarShowEpisodeInfo = true;
   bool _lastSonarrCalendarShowDate = true;
+  bool _lastRadarrCalendarHideDownloaded = true;
+  bool _lastSonarrCalendarHideDownloaded = true;
 
   static const _selectionDelay = Duration(milliseconds: 150);
   static const _backdropDelay = Duration(milliseconds: 200);
@@ -252,6 +272,8 @@ class _HomeShellState extends State<_HomeShell>
     _lastRadarrCalendarShowDate = _userPrefs.get(UserPreferences.radarrCalendarShowDate);
     _lastSonarrCalendarShowEpisodeInfo = _userPrefs.get(UserPreferences.sonarrCalendarShowEpisodeInfo);
     _lastSonarrCalendarShowDate = _userPrefs.get(UserPreferences.sonarrCalendarShowDate);
+    _lastRadarrCalendarHideDownloaded = _userPrefs.get(UserPreferences.radarrCalendarHideDownloaded);
+    _lastSonarrCalendarHideDownloaded = _userPrefs.get(UserPreferences.sonarrCalendarHideDownloaded);
 
     _pluginSyncService.addListener(_onPluginSyncChanged);
     _userPrefs.addListener(_onPrefsChanged);
@@ -372,6 +394,8 @@ class _HomeShellState extends State<_HomeShell>
     final currentShowDate = _userPrefs.get(UserPreferences.radarrCalendarShowDate);
     final currentShowEpisodeInfo = _userPrefs.get(UserPreferences.sonarrCalendarShowEpisodeInfo);
     final currentShowSonarrDate = _userPrefs.get(UserPreferences.sonarrCalendarShowDate);
+    final currentRadarrHideDownloaded = _userPrefs.get(UserPreferences.radarrCalendarHideDownloaded);
+    final currentSonarrHideDownloaded = _userPrefs.get(UserPreferences.sonarrCalendarHideDownloaded);
 
     if (currentJson != _lastSectionsJson ||
         currentMultiServer != _lastMultiServer ||
@@ -387,7 +411,9 @@ class _HomeShellState extends State<_HomeShell>
         currentShowPhysical != _lastRadarrCalendarShowPhysical ||
         currentShowDate != _lastRadarrCalendarShowDate ||
         currentShowEpisodeInfo != _lastSonarrCalendarShowEpisodeInfo ||
-        currentShowSonarrDate != _lastSonarrCalendarShowDate) {
+        currentShowSonarrDate != _lastSonarrCalendarShowDate ||
+        currentRadarrHideDownloaded != _lastRadarrCalendarHideDownloaded ||
+        currentSonarrHideDownloaded != _lastSonarrCalendarHideDownloaded) {
       _lastSectionsJson = currentJson;
       _lastMultiServer = currentMultiServer;
       _lastMergeContinueWatchingNextUp = currentMergeContinueWatchingNextUp;
@@ -403,6 +429,8 @@ class _HomeShellState extends State<_HomeShell>
       _lastRadarrCalendarShowDate = currentShowDate;
       _lastSonarrCalendarShowEpisodeInfo = currentShowEpisodeInfo;
       _lastSonarrCalendarShowDate = currentShowSonarrDate;
+      _lastRadarrCalendarHideDownloaded = currentRadarrHideDownloaded;
+      _lastSonarrCalendarHideDownloaded = currentSonarrHideDownloaded;
 
       _viewModel.refresh();
     }
@@ -1509,10 +1537,9 @@ class _ContentRowsState extends State<_ContentRows>
 
   @override
   Future<void> onAudioRevoked(RevokeReason reason) async {
+    // Releases the Media3 preview only when it owned the player. The backend
+    // is shared with main playback, which is what revokes the preview.
     _finishSharedPreview(releaseResources: true);
-    try {
-      await _media3PreviewBackend?.release();
-    } catch (_) {}
   }
 
   @override
@@ -1848,7 +1875,7 @@ class _ContentRowsState extends State<_ContentRows>
     }
     if (_previewUsingMedia3) {
       _previewUsingMedia3 = false;
-      unawaited(_media3PreviewBackend!.release());
+      unawaited(_media3PreviewBackend!.release(previewOnly: true));
       _media3PreviewBackend.resetVolumeState();
     }
     Future<void>? appleTvReleased;
@@ -2783,7 +2810,7 @@ class _ContentRowsState extends State<_ContentRows>
     return (_isHomeRowsStyleV2() ? 7.0 : 24.0) +
         lineHeight(textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)) +
         (subtitle != null && subtitle.isNotEmpty
-            ? 2.0 + lineHeight(textTheme.bodySmall)
+            ? (row.id == 'mdblist_watching_now' ? 14.0 : 2.0) + lineHeight(textTheme.bodySmall)
             : 0.0);
   }
 
@@ -3302,9 +3329,9 @@ class _ContentRowsState extends State<_ContentRows>
         (row.rowType != HomeRowType.liveTv &&
             row.rowType != HomeRowType.libraryTilesSmall);
     final headerPaddingTop = _rowHeaderPaddingTop(isRowsV2);
-    final headerPaddingBottom = isRowsV2 ? 1.0 : 8.0;
+    final headerPaddingBottom = (row.id == 'mdblist_watching_now') ? 12.0 : (isRowsV2 ? 1.0 : 8.0);
     final titleHeight = 20.0 * metadataScale;
-    final subtitleHeight = hasSubtitle ? (18.0 * metadataScale) : 0.0;
+    final subtitleHeight = hasSubtitle ? ((row.id == 'mdblist_watching_now' ? 24.0 : 18.0) * metadataScale) : 0.0;
     final headerHeight = headerPaddingTop + headerPaddingBottom + titleHeight + subtitleHeight;
 
     var totalHeight = childHeight + headerHeight;
@@ -4509,9 +4536,12 @@ class _ContentRowsState extends State<_ContentRows>
   }
 
   String? _rowSubtitle(HomeRow row, AppLocalizations l10n) {
-    if (row.id == 'merged_calendar' || row.id == 'radarr_calendar' || row.id == 'sonarr_calendar') {
-      return 'Radarr and Sonarr Calendars';
+    if (row.subtitle != null && row.subtitle!.isNotEmpty) {
+      return row.subtitle;
     }
+    if (row.id == 'merged_calendar') return l10n.arrCalendarsRowSubtitle;
+    if (row.id == 'radarr_calendar') return l10n.radarrCalendarRowSubtitle;
+    if (row.id == 'sonarr_calendar') return l10n.sonarrCalendarRowSubtitle;
     if (row.id.startsWith('seerr_')) return seerrBrand(l10n.seerrDiscoveryRows);
     if (row.id.startsWith('tmdb_')) return 'TMDB Lists';
     if (row.id.startsWith('imdb_')) return 'IMDb List';
@@ -5389,13 +5419,14 @@ class _ContentRowsState extends State<_ContentRows>
     final subtitle = _rowSubtitle(row, l10n);
     final hasSubtitle = subtitle != null && subtitle.isNotEmpty;
     final rowTotalHeight =
-        lockedRowHeight + (hasSubtitle ? 18.0 : 0.0);
+        lockedRowHeight + (hasSubtitle ? (row.id == 'mdblist_watching_now' ? 26.0 : 18.0) : 0.0);
 
     if (row.isLoading && row.items.isEmpty) {
       return _buildTitledRow(
         key: _rowContainerKey(rowIndex),
         title: _localizedRowTitle(row, l10n),
         subtitle: subtitle,
+        isWatchingNow: row.id == 'mdblist_watching_now',
         rowIndex: rowIndex,
         hasItems: false,
         height: rowTotalHeight,
@@ -5421,16 +5452,21 @@ class _ContentRowsState extends State<_ContentRows>
         ? (_rowGlide(rowIndex)..growth = v2FocusedWidth - v2PortraitWidth)
         : null;
 
+    final rowItems = _showsCalendarSeeAll(row, prefs)
+        ? [...row.items, _calendarSeeAllItem]
+        : row.items;
+
     return _buildTitledRow(
       key: _rowContainerKey(rowIndex),
       title: _localizedRowTitle(row, l10n),
       subtitle: subtitle,
+      isWatchingNow: row.id == 'mdblist_watching_now',
       rowIndex: rowIndex,
       hasItems: row.items.isNotEmpty,
       height: rowTotalHeight,
       child: LockedFocusRow<AggregatedItem>(
         key: _rowKey(rowIndex),
-        items: row.items,
+        items: rowItems,
           itemKey: _rowItemIdentity,
           hubKey: _hubKeyForRow(row),
           controller: _rowHorizontalController(rowIndex),
@@ -5454,6 +5490,10 @@ class _ContentRowsState extends State<_ContentRows>
           ),
           onLeftEdge: _onRowLeftEdge,
           onIndexChanged: (index, item) {
+          if (identical(item, _calendarSeeAllItem)) {
+            _finishSharedPreview();
+            return;
+          }
           final forceReveal = _forceRevealOnNextRowFocusFromMediaBar;
           _forceRevealOnNextRowFocusFromMediaBar = false;
           widget.onItemSelected(item);
@@ -5492,21 +5532,28 @@ class _ContentRowsState extends State<_ContentRows>
             widget.viewModel.loadMoreForRow(rowIndex);
           }
         },
-        onLongPress: (_, item) => showContextMenu(
-          context,
-          item,
-          onChanged: () => setState(() {}),
-          isContinueWatchingOrNextUp: _isContinueWatchingOrNextUp(row),
-        ),
+        onLongPress: (_, item) {
+          if (identical(item, _calendarSeeAllItem)) return;
+          showContextMenu(
+            context,
+            item,
+            onChanged: () => setState(() {}),
+            isContinueWatchingOrNextUp: _isContinueWatchingOrNextUp(row),
+          );
+        },
         onTap: (_, item) {
           _finishSharedPreview(releaseResources: true);
+          if (identical(item, _calendarSeeAllItem)) {
+            _openCalendarFromRow();
+            return;
+          }
           if (_playedOnSelect(row, item)) return;
           if (row.rowType == HomeRowType.libraryTiles) {
             _navigateToLibrary(context, item);
           } else if (row.rowType == HomeRowType.genres && row.id == 'genres') {
             context.push(Destinations.genre(item.name, genreId: item.id));
           } else if (row.rowType == HomeRowType.studios && row.id == 'studios') {
-            context.push(Destinations.studio(item.name));
+            context.push(Destinations.studio(item.name, serverId: item.serverId));
           } else if (item.serverId == 'seerr') {
             _navigateToSeerrItem(context, item);
           } else {
@@ -5521,6 +5568,20 @@ class _ContentRowsState extends State<_ContentRows>
           }
         },
         itemBuilder: (ctx, item, idx, isFocused) {
+          if (identical(item, _calendarSeeAllItem)) {
+            return _buildCalendarSeeAllCard(
+              l10n: l10n,
+              width: firstCardWidth,
+              aspectRatio: isRowsV2
+                  ? v2PortraitAspect
+                  : _aspectRatioForRowItem(row.items.first, row, rowImageType),
+              isFocused: isFocused,
+              isRowsV2: isRowsV2,
+              focusColor: focusColor,
+              cardExpansion: cardExpansion,
+              suppressFocusGlow: suppressFocusGlow,
+            );
+          }
           final requestScale = MediaQuery.devicePixelRatioOf(
             context,
           ).clamp(1.0, 2.0);
@@ -5616,6 +5677,8 @@ class _ContentRowsState extends State<_ContentRows>
                       _navigateToLibrary(context, item);
                     } else if (row.rowType == HomeRowType.genres && row.id == 'genres') {
                       context.push(Destinations.genre(item.name, genreId: item.id));
+                    } else if (row.rowType == HomeRowType.studios && row.id == 'studios') {
+                      context.push(Destinations.studio(item.name, serverId: item.serverId));
                     } else if (item.serverId == 'seerr') {
                       _navigateToSeerrItem(context, item);
                     } else {
@@ -5716,13 +5779,17 @@ class _ContentRowsState extends State<_ContentRows>
                   // the way the Jellyfin genre row does.
                   final isSeerrGenreCard =
                       _isSeerrFilterRow(row) && item.type == 'Genre';
+                  final isWatchingNow = row.id == 'mdblist_watching_now';
                   final card = MediaCard(
-                    animeMarkerItemId: isSeerrGenreCard ? null : item.id,
-                    recordingItemId: isSeerrGenreCard ? null : item.id,
-                    title: cardTitle,
-                    imageOverlays: isSeerrGenreCard
-                        ? [Positioned.fill(child: SeerrGenreLabel(name: item.name))]
-                        : const <Widget>[],
+                    animeMarkerItemId: (isSeerrGenreCard || isWatchingNow) ? null : item.id,
+                    recordingItemId: (isSeerrGenreCard || isWatchingNow) ? null : item.id,
+                    title: isWatchingNow ? item.name : cardTitle,
+                    showLabel: !isWatchingNow,
+                    imageOverlays: isWatchingNow
+                        ? _buildWatchingNowOverlays(item, l10n)
+                        : (isSeerrGenreCard
+                            ? [Positioned.fill(child: SeerrGenreLabel(name: item.name))]
+                            : const <Widget>[]),
                     imageUnderlays: [
                       if (glide != null &&
                           canUseExpandedV2Card &&
@@ -6007,10 +6074,179 @@ class _ContentRowsState extends State<_ContentRows>
     return '${hours}h ${minutes}m';
   }
 
+
+  List<Widget> _buildWatchingNowOverlays(
+    AggregatedItem item,
+    AppLocalizations l10n,
+  ) {
+    final rank = (item.rawData['Rank'] ?? item.rawData['WatchingNowRank'])?.toString() ?? '';
+    final mediaType = (item.rawData['MediaType'] ?? item.rawData['WatchingNowType']) as String? ?? 'movie';
+    final watchers = (item.rawData['Watchers'] ?? item.rawData['WatchingNowWatchers']) as int? ?? 0;
+    final logoUrl = (item.rawData['LogoUrl'] ?? item.rawData['LogoPath']) as String?;
+
+    return [
+      Positioned.fill(
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topCenter,
+              end: Alignment.bottomCenter,
+              colors: [
+                Colors.black.withValues(alpha: 0.25),
+                Colors.transparent,
+                Colors.black.withValues(alpha: 0.85),
+              ],
+              stops: const [0.0, 0.4, 1.0],
+            ),
+          ),
+        ),
+      ),
+      if (rank.isNotEmpty)
+        Positioned(
+          top: 10,
+          left: 12,
+          child: Text(
+            rank,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 18,
+              fontWeight: FontWeight.w900,
+              shadows: [
+                Shadow(blurRadius: 6, color: Colors.black),
+                Shadow(blurRadius: 12, color: Colors.black87),
+              ],
+            ),
+          ),
+        ),
+      Positioned(
+        top: 10,
+        right: 12,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: Colors.black.withValues(alpha: 0.65),
+            borderRadius: BorderRadius.circular(4),
+            border: Border.all(color: Colors.white24, width: 0.5),
+          ),
+          child: Text(
+            mediaType.toUpperCase(),
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 10,
+              fontWeight: FontWeight.w800,
+              letterSpacing: 0.8,
+            ),
+          ),
+        ),
+      ),
+      Positioned(
+        left: 14,
+        right: 14,
+        bottom: 26,
+        height: 44,
+        child: (logoUrl != null && logoUrl.isNotEmpty)
+            ? Align(
+                alignment: Alignment.bottomCenter,
+                child: Semantics(
+                  label: item.name,
+                  child: BoundedNetworkImage(
+                    imageUrl: logoUrl,
+                    fit: BoxFit.contain,
+                    maxWidth: 300,
+                    errorBuilder: (_, _, _) => Align(
+                      alignment: Alignment.bottomCenter,
+                      child: Text(
+                        item.name,
+                        maxLines: 2,
+                        textAlign: TextAlign.center,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w800,
+                          shadows: [
+                            Shadow(blurRadius: 6, color: Colors.black),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              )
+            : Align(
+                alignment: Alignment.bottomCenter,
+                child: Text(
+                  item.name,
+                  maxLines: 2,
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w800,
+                    shadows: [
+                      Shadow(blurRadius: 6, color: Colors.black),
+                    ],
+                  ),
+                ),
+              ),
+      ),
+      Positioned(
+        left: 12,
+        bottom: 8,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Container(
+              width: 7,
+              height: 7,
+              decoration: const BoxDecoration(
+                color: Color(0xFF22C55E),
+                shape: BoxShape.circle,
+                boxShadow: [
+                  BoxShadow(
+                    color: Color(0x8822C55E),
+                    blurRadius: 4,
+                    spreadRadius: 1,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 6),
+            Text(
+              l10n.watchingNowWatchersCount(watchers),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                shadows: [
+                  Shadow(blurRadius: 4, color: Colors.black),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  Widget _buildWatchingNowSubtitle(BuildContext context, String subtitle) {
+    return Text(
+      subtitle,
+      style: TextStyle(
+        fontSize: 13.0,
+        fontWeight: FontWeight.w700,
+        color: AppColorScheme.onSurface.withValues(alpha: 0.95),
+      ),
+    );
+  }
+
   Widget _buildTitledRow({
     Key? key,
     required String title,
     String? subtitle,
+    bool isWatchingNow = false,
     required int rowIndex,
     required bool hasItems,
     required double height,
@@ -6033,7 +6269,7 @@ class _ContentRowsState extends State<_ContentRows>
               _kHomeRowLabelInset,
               _rowHeaderPaddingTop(isRowsV2),
               8,
-              isRowsV2 ? 1 : 8,
+              isWatchingNow ? 12.0 : (isRowsV2 ? 1 : 8),
             ),
             child: Row(
               children: [
@@ -6042,22 +6278,66 @@ class _ContentRowsState extends State<_ContentRows>
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Text(
-                        title,
-                        style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                          color: AppColorScheme.onSurface,
-                          fontWeight: FontWeight.w600,
-                        ),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (isWatchingNow) ...[
+                            Icon(
+                              Icons.public,
+                              size: 18,
+                              color: AppColorScheme.onSurface,
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          Flexible(
+                            child: Text(
+                              title,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                                color: AppColorScheme.onSurface,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                       if (subtitle != null && subtitle.isNotEmpty) ...[
                         const SizedBox(height: 2),
-                        Text(
-                          subtitle,
-                          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: AppColorScheme.onSurface.withValues(
-                              alpha: 0.5,
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (isWatchingNow) ...[
+                              Container(
+                                width: 8,
+                                height: 8,
+                                decoration: const BoxDecoration(
+                                  color: Color(0xFF22C55E),
+                                  shape: BoxShape.circle,
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: Color(0xAA22C55E),
+                                      blurRadius: 5,
+                                      spreadRadius: 1.5,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            Flexible(
+                              child: isWatchingNow
+                                  ? _buildWatchingNowSubtitle(context, subtitle)
+                                  : Text(
+                                      subtitle,
+                                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                                        color: AppColorScheme.onSurface.withValues(
+                                          alpha: 0.8,
+                                        ),
+                                      ),
+                                    ),
                             ),
-                          ),
+                          ],
                         ),
                       ],
                     ],
@@ -6122,7 +6402,75 @@ class _ContentRowsState extends State<_ContentRows>
   /// classic layout whichever style is picked.
   static bool _isWideArtworkRow(HomeRow row) =>
       _isSeerrFilterRow(row) ||
+      row.id == 'mdblist_watching_now' ||
       (row.rowType == HomeRowType.studios && row.id == 'studios');
+
+  static const _calendarRowIds = {
+    'radarr_calendar',
+    'sonarr_calendar',
+    'merged_calendar',
+  };
+
+  /// The last card of an Upcoming row, which opens the full calendar.
+  static const _calendarSeeAllItem = AggregatedItem(
+    id: 'calendar_see_all',
+    serverId: 'calendar',
+    rawData: {},
+  );
+
+  static bool _showsCalendarSeeAll(HomeRow row, UserPreferences prefs) =>
+      row.items.isNotEmpty &&
+      _calendarRowIds.contains(row.id) &&
+      prefs.get(UserPreferences.calendarRowSeeAll) &&
+      GetIt.instance.isRegistered<PluginSyncService>() &&
+      GetIt.instance<PluginSyncService>().calendarAvailable;
+
+  void _openCalendarFromRow() => context.push(Destinations.calendarMonth);
+
+  Widget _buildCalendarSeeAllCard({
+    required AppLocalizations l10n,
+    required double width,
+    required double aspectRatio,
+    required bool isFocused,
+    required bool isRowsV2,
+    required Color focusColor,
+    required bool cardExpansion,
+    required bool suppressFocusGlow,
+  }) {
+    return MediaCard(
+      title: l10n.seeAll,
+      showLabel: false,
+      width: width,
+      aspectRatio: aspectRatio,
+      classicHomeLabel: !isRowsV2,
+      focusColor: focusColor,
+      cardFocusExpansion: isRowsV2 ? false : cardExpansion,
+      externalIsFocused: isFocused,
+      suppressFocusGlow: suppressFocusGlow,
+      imageOverlays: [
+        // MediaCard centers the title as placeholder text, so the icon sits
+        // a fixed distance above the middle to stay clear of it on short cards.
+        Positioned.fill(
+          child: Padding(
+            padding: const EdgeInsets.only(bottom: 64),
+            child: Center(
+              child: Icon(
+                Icons.calendar_month,
+                size: 32,
+                color: Theme.of(
+                  context,
+                ).colorScheme.onSurface.withValues(alpha: 0.6),
+              ),
+            ),
+          ),
+        ),
+      ],
+      onTap: () {
+        _finishSharedPreview(releaseResources: true);
+        _openCalendarFromRow();
+      },
+    );
+  }
 
   static bool _isRowModern(HomeRow row, UserPreferences prefs) {
     if (prefs.get(UserPreferences.homeRowsStyle) != HomeRowsStyle.v2) {
@@ -6510,6 +6858,14 @@ class _ContentRowsState extends State<_ContentRows>
               : _homeRowImageTypeForRow(row, prefs));
     final platformScale = _rowPlatformScale(_desktopUiScaleFactor());
     final isMyMediaRow = row.rowType == HomeRowType.libraryTiles;
+    if (row.id == 'mdblist_watching_now') {
+      final height = posterSize.landscapeHeight.toDouble() * platformScale;
+      return (
+        url: item.rawData['BackdropPath'] as String?,
+        width: height * (16 / 9),
+        aspectRatio: 16 / 9,
+      );
+    }
     if (isRowsV2 && !isModernMyMediaStatic) {
       final v2ImageHeight =
           modernImageHeight(posterSize, platformScale);
@@ -6658,6 +7014,9 @@ class _ContentRowsState extends State<_ContentRows>
     HomeRow row,
     ImageType imageType,
   ) {
+    if (row.id == 'mdblist_watching_now') {
+      return 16 / 9;
+    }
     if (row.isAudio) {
       return 1.0;
     }
@@ -6705,7 +7064,15 @@ class _ContentRowsState extends State<_ContentRows>
       }
     }
 
+    final studioLogo = item.rawData[studioLogoUrlKey];
+    if (studioLogo is String) return studioLogo;
+
     if (item.type == 'Studio' || item.type == 'Network') {
+      final maxW = artworkRequestWidth(
+        height * (imageType == ImageType.banner ? kBannerAspectRatio : 16 / 9),
+        requestScale,
+        ArtworkShape.landscape,
+      );
       final primaryUrl = _resolvePrimaryImageUrl(
         item,
         imageApi,
@@ -6714,13 +7081,21 @@ class _ContentRowsState extends State<_ContentRows>
           requestScale,
           ArtworkShape.poster,
         ),
-        maxWidth: artworkRequestWidth(
-          height * 16 / 9,
-          requestScale,
-          ArtworkShape.landscape,
-        ),
+        maxWidth: maxW,
       );
       if (primaryUrl != null) return primaryUrl;
+      // Jellyfin studios usually have only a Thumb, so a poster row would
+      // otherwise have nothing to show. Thumb and banner rows reach it below.
+      if (imageType == ImageType.poster) {
+        final thumbTag = _tagForType(item, 'Thumb');
+        if (thumbTag != null) {
+          return imageApi.getThumbImageUrl(
+            item.id,
+            maxWidth: maxW,
+            tag: thumbTag,
+          );
+        }
+      }
     }
 
     if (item.serverId == 'seerr') {
