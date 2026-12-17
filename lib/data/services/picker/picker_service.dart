@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:get_it/get_it.dart';
 import 'package:server_core/server_core.dart';
+import '../log_service.dart';
 import 'picker_models.dart';
 import 'picker_stream_transport.dart';
 
@@ -57,6 +58,17 @@ class PickerService {
     };
   }
 
+  // Every picker fetch below degrades to an empty result on failure so the UI never crashes — but an
+  // empty list is indistinguishable from "genuinely no data", which is exactly how the string-vs-bool
+  // parse bug blanked Regional screens for weeks with nothing in the logs. Route every silent path
+  // (non-200, non-Map body, parse/transport exception) through LogService.sync at WARN so the symptom is
+  // greppable and shows in the in-app log viewer, not just an ephemeral debug-only console line.
+  void _warn(String message, [Object? error]) {
+    if (!GetIt.instance.isRegistered<LogService>()) return;
+    GetIt.instance<LogService>()
+        .log(LogCategory.sync, message, level: LogLevel.warning, error: error);
+  }
+
   /// Formats a cached poster proxy URL
   String posterUrl(String? original, {int width = 342}) {
     if (original == null || original.isEmpty) return '';
@@ -80,8 +92,10 @@ class PickerService {
             .map((e) => IndexerInfo.fromJson(e as Map<String, dynamic>))
             .toList();
       }
-    } catch (e) {
-      debugPrint('[PickerService] Failed to get indexers: $e');
+      _warn('getIndexers: unexpected response '
+          '(HTTP ${res.statusCode}, body ${res.data.runtimeType}) → showing no indexers');
+    } catch (e, st) {
+      _warn('getIndexers failed → showing no indexers: $e', st);
     }
     return const [];
   }
@@ -102,8 +116,10 @@ class PickerService {
       if (res.statusCode == 200 && res.data is Map<String, dynamic>) {
         return CatalogResponse.fromJson(res.data as Map<String, dynamic>);
       }
-    } catch (e) {
-      debugPrint('[PickerService] Failed to load catalog for $indexerId: $e');
+      _warn('getCatalog($indexerId): unexpected response '
+          '(HTTP ${res.statusCode}, body ${res.data.runtimeType}) → showing empty catalog');
+    } catch (e, st) {
+      _warn('getCatalog($indexerId) failed → showing empty catalog: $e', st);
     }
     return const CatalogResponse(results: []);
   }

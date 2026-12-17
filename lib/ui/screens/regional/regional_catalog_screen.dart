@@ -4,6 +4,7 @@ import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 
+import '../../../data/services/log_service.dart';
 import '../../../data/services/picker/picker_models.dart';
 import '../../../data/services/picker/picker_service.dart';
 import '../../../preference/user_preferences.dart';
@@ -57,13 +58,31 @@ class _RegionalCatalogScreenState extends State<RegionalCatalogScreen> {
       try {
         final r = await _service.getCatalog(widget.indexerId, all: true);
         if (!mounted) return;
-        if (r.syncedAt != null && r.syncedAt != _syncedAt) {
+        // Refresh when the scrape advanced OR any row's embedded download status changed — so a title
+        // that just finished importing (its status flips to completed+imported in the DB) shows the Play
+        // button in the picker WITHOUT re-entering the screen. Guarded by a signature so we don't rebuild
+        // the grid every tick for nothing.
+        final advanced = r.syncedAt != null && r.syncedAt != _syncedAt;
+        // getCatalog() returns an empty list on ANY transport/parse failure. Never let such a tick wipe
+        // an already-populated grid (syncedAt advances on every topic fetched during a sync, so a single
+        // bad tick would otherwise blank the screen mid-sync). Only an initial load (_all empty) may show
+        // a genuine empty catalog.
+        if (r.results.isEmpty && _all.isNotEmpty) return;
+        if (advanced || _statusSig(r.results) != _statusSig(_all)) {
           setState(() {
-            _syncedAt = r.syncedAt;
+            _syncedAt = r.syncedAt ?? _syncedAt;
             _all = r.results;
           });
         }
-      } catch (_) {/* try next tick */}
+      } catch (e, st) {
+        // A failed poll tick keeps the last-good grid (we never wipe on empty above), but log it so a
+        // persistent poll failure is detectable instead of silently stale.
+        if (GetIt.instance.isRegistered<LogService>()) {
+          GetIt.instance<LogService>().log(
+              LogCategory.sync, 'Regional catalog poll failed: $e',
+              level: LogLevel.warning, error: st);
+        }
+      }
     });
   }
 
@@ -73,6 +92,21 @@ class _RegionalCatalogScreenState extends State<RegionalCatalogScreen> {
     _backdropDebounce?.cancel();
     _searchController.dispose();
     super.dispose();
+  }
+
+  // Compact signature of every row's embedded download status (grabStatus + imported), so the poll can
+  // cheaply tell whether anything's button state changed since the last fetch. Ignores progress (which
+  // isn't part of the catalog status) so an active download doesn't churn the grid.
+  String _statusSig(List<CatalogItem> items) {
+    final b = StringBuffer();
+    for (final it in items) {
+      for (final rel in it.releases) {
+        b.write(rel.grabStatus ?? '-');
+        b.write(rel.imported ? '1' : '0');
+        b.write(';');
+      }
+    }
+    return b.toString();
   }
 
   Future<void> _load() async {

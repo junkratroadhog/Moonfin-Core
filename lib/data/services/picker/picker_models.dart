@@ -19,6 +19,16 @@ class TorrentRelease {
   final String? group;
   final bool rejected;
   final List<String> rejections;
+  // Download status embedded by the backend (/releases + catalog) so the picker paints the right button
+  // on the FIRST frame instead of waiting for the first /grab/status poll. null → not downloaded (show
+  // Download); 'completed' → Play/Delete; 'downloading' → Cancel+progress. [imported] gates Play.
+  final String? grabStatus;
+  final bool imported;
+  final String? grabHash;
+  // True only when THIS release's own torrent is actually present in qBit right now → it's the one
+  // thing you can Delete. A release that's merely imported/registry-completed (torrent cleared) or
+  // matched by title is NOT inClient → no Delete (Play may still show via [imported]).
+  final bool inClient;
 
   const TorrentRelease({
     required this.guid,
@@ -41,6 +51,10 @@ class TorrentRelease {
     this.group,
     this.rejected = false,
     this.rejections = const [],
+    this.grabStatus,
+    this.imported = false,
+    this.grabHash,
+    this.inClient = false,
   });
 
   factory TorrentRelease.fromJson(Map<String, dynamic> json) {
@@ -69,6 +83,10 @@ class TorrentRelease {
               ?.map((e) => e.toString())
               .toList() ??
           const [],
+      grabStatus: json['grabStatus'] as String?,
+      imported: json['imported'] as bool? ?? false,
+      grabHash: json['hash'] as String?,
+      inClient: json['inClient'] as bool? ?? false,
     );
   }
 
@@ -186,7 +204,12 @@ class CatalogResponse {
           .map((e) => CatalogItem.fromJson(e as Map<String, dynamic>))
           .toList(),
       syncedAt: json['syncedAt'] as String?,
-      syncRunning: json['syncRunning'] as bool? ?? false,
+      // The server sends `false` when idle but a truthy STRING ('incremental'/'soft'/'hard') while a
+      // sync is running (it's `status.running || false`). A blind `as bool?` cast throws on that string,
+      // which blows up the whole catalog parse → empty list → "No items found" during every sync. Parse
+      // both shapes tolerantly: any non-false / non-empty value means a sync is in progress.
+      syncRunning: json['syncRunning'] == true ||
+          (json['syncRunning'] is String && (json['syncRunning'] as String).isNotEmpty),
       page: (json['page'] as num?)?.toInt(),
       totalPages: (json['totalPages'] as num?)?.toInt(),
       totalResults: (json['totalResults'] as num?)?.toInt(),
@@ -211,7 +234,11 @@ class IndexerInfo {
     return IndexerInfo(
       id: json['id'] as String? ?? '',
       name: json['name'] as String? ?? '',
-      running: json['running'] as bool? ?? false,
+      // Same polymorphic field as CatalogResponse.syncRunning: `false` when idle, a truthy string
+      // ('incremental'/'soft'/'hard') while syncing. A blind `as bool?` cast throws on the string and
+      // empties the indexer list → the Regional landing screen goes blank during a sync. Parse both.
+      running: json['running'] == true ||
+          (json['running'] is String && (json['running'] as String).isNotEmpty),
       lastSync: json['lastSync'] as String?,
     );
   }
@@ -223,6 +250,9 @@ class PickerReleasesResponse {
   final int year;
   final String? backdrop;
   final List<TorrentRelease> releases;
+  // True when the backend embedded authoritative per-release download status — the picker can then paint
+  // the correct button on the first frame (no reserved-width placeholder, no wait for the first poll).
+  final bool statusResolved;
 
   const PickerReleasesResponse({
     required this.movieId,
@@ -230,6 +260,7 @@ class PickerReleasesResponse {
     required this.year,
     this.backdrop,
     this.releases = const [],
+    this.statusResolved = false,
   });
 
   factory PickerReleasesResponse.fromJson(Map<String, dynamic> json) {
@@ -242,6 +273,7 @@ class PickerReleasesResponse {
       releases: rawReleases
           .map((e) => TorrentRelease.fromJson(e as Map<String, dynamic>))
           .toList(),
+      statusResolved: json['statusResolved'] as bool? ?? false,
     );
   }
 }
@@ -257,6 +289,8 @@ class GrabStatus {
   // True once the *arr actually imported the file into the library (playable). 'completed' alone only
   // means the torrent finished in qBit — the Play button waits for this so the player can open the file.
   final bool imported;
+  // True only when this release's own torrent is live in qBit → the one thing Delete can remove.
+  final bool inClient;
 
   const GrabStatus({
     required this.status,
@@ -267,6 +301,7 @@ class GrabStatus {
     required this.title,
     this.hash,
     this.imported = false,
+    this.inClient = false,
   });
 
   factory GrabStatus.fromJson(Map<String, dynamic> json) {
@@ -279,6 +314,7 @@ class GrabStatus {
       title: json['title'] as String? ?? '',
       hash: json['hash'] as String?,
       imported: json['imported'] as bool? ?? false,
+      inClient: json['inClient'] as bool? ?? false,
     );
   }
 

@@ -235,11 +235,14 @@ class _QbitDownloadsScreenState extends State<QbitDownloadsScreen> {
 
   Widget _headerAndStats(ColorScheme cs) {
     final activeN = _items.where((i) => _isActive(i.state)).length;
-    final seedN = _items.where((i) => _isComplete(i.state)).length;
-    final dlSpeed =
-        _items.where((i) => _isActive(i.state)).fold<int>(0, (s, i) => s + i.speed);
-    final upSpeed =
-        _items.where((i) => _isSeeding(i.state)).fold<int>(0, (s, i) => s + i.upspeed);
+    // Count only torrents actually seeding — paused/complete ones report no
+    // upload, so counting them as "Seeding" is misleading.
+    final seedN = _items.where((i) => _isSeeding(i.state)).length;
+    // Sum live speeds across ALL torrents — a torrent uploads while still
+    // downloading, so state-filtering the upload total hides it (reads 0).
+    // Paused/stopped torrents report 0, so summing everything stays correct.
+    final dlSpeed = _items.fold<int>(0, (s, i) => s + i.speed);
+    final upSpeed = _items.fold<int>(0, (s, i) => s + i.upspeed);
     final anyActiveAll = _items.any((i) => !_isPaused(i.state));
 
     return Padding(
@@ -319,7 +322,7 @@ class _QbitDownloadsScreenState extends State<QbitDownloadsScreen> {
   Widget _statsRow(int activeN, int seedN, int dlSpeed, int upSpeed) {
     return Row(
       children: [
-        _statCard('Active', '$activeN', '${_fmtBytes(dlSpeed)}/s combined'),
+        _statCard('Active', '$activeN', '↓ ${_fmtBytes(dlSpeed)}/s · ↑ ${_fmtBytes(upSpeed)}/s'),
         _statCard('Seeding', '$seedN', '↑ ${_fmtBytes(upSpeed)}/s', tintUp: true),
         _statCard('Queue size', '${_totals.queueSize}', 'across ${_items.length} items'),
         _statCard('Disk free', _fmtBytes(_totals.diskFree), 'Manage storage ›',
