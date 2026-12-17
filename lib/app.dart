@@ -44,6 +44,8 @@ import 'ui/navigation/home_refresh_bus.dart';
 import 'ui/theme/app_theme.dart';
 import 'ui/theme/app_theme_controller.dart';
 import 'ui/widgets/app_update_banner.dart';
+import 'ui/widgets/native_update_prompt.dart';
+import 'ui/widgets/web_update_prompt.dart';
 import 'ui/widgets/cast_mini_player.dart';
 import 'ui/widgets/video_mini_player.dart';
 import 'ui/screens/settings/achievements_screen.dart';
@@ -308,6 +310,12 @@ class _MoonfinAppState extends State<MoonfinApp> {
                                       children: [
                                         OfflineBanner(),
                                         AppUpdateBanner(),
+                                        // Web-only: pops a reload prompt when a
+                                        // newer coreweb build is deployed.
+                                        WebUpdatePrompt(),
+                                        // Native (Windows/Android): prompts to
+                                        // download+install a newer terfin build.
+                                        NativeUpdatePrompt(),
                                       ],
                                     ),
                                   ),
