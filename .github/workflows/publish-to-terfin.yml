@@ -52,32 +52,44 @@ jobs:
           token: ${{ secrets.TERFIN_PUSH_TOKEN }}
           path: terfin
 
-      - name: Publish to terfin (reuses terfin/scripts/publish-build.sh)
+      - name: Publish Windows release asset + manifest
         env:
           NOTES: ${{ steps.meta.outputs.notes }}
+          GH_TOKEN: ${{ secrets.TERFIN_PUSH_TOKEN }}
+          REPO: junkratroadhog/terfin
         run: |
           set -euo pipefail
+          exe=$(find artifacts -name 'Moonfin_Windows_v*.exe' | head -1 || true)
+          [ -n "$exe" ] || { echo "no windows exe in run"; exit 1; }
+          name=$(basename "$exe")
+          ver=$(printf '%s' "$name" | sed -E 's/.*_v([0-9][^ ]*)\.exe$/\1/')
+          sha=$(sha256sum "$exe" | awk '{print tolower($1)}')
+          tag="v$ver"
+          url="https://github.com/$REPO/releases/download/$tag/$name"
+          today=$(date -u +%Y-%m-%d)
+          echo "windows v$ver  sha256=$sha  → $url"
+
+          # Binary → GitHub Release asset (no git 100MB limit). One release per version; --clobber = idempotent.
+          gh release view "$tag" --repo "$REPO" >/dev/null 2>&1 \
+            || gh release create "$tag" --repo "$REPO" --title "Moonfin $tag" --notes "$NOTES"
+          gh release upload "$tag" "$exe" --repo "$REPO" --clobber
+
+          # Manifest (committed to terfin) points at the release URL.
           cd terfin
           git config user.name "moonfin-ci"
           git config user.email "ci@users.noreply.github.com"
-          chmod +x scripts/publish-build.sh
-
-          pub() {   # $1 = platform key, $2 = artifact path
-            local plat="$1" f="$2" name ver
-            name=$(basename "$f")
-            ver=$(printf '%s' "$name" | sed -E 's/.*_v([0-9][^ ]*)\.(exe|apk)$/\1/')
-            # --no-push: each call just stages the manifest/artifact; we commit once below.
-            scripts/publish-build.sh "$plat" "$f" "$ver" "$NOTES" --no-push
-          }
-
-          exe=$(find ../artifacts -name 'Moonfin_Windows_v*.exe' | head -1 || true)
-          if [ -n "$exe" ]; then pub windows "$exe"; else echo "no windows exe in run"; fi
-
-          git add -A
+          python3 -c '
+          import json,sys
+          path,ver,url,sha,today,notes=sys.argv[1:7]
+          m=json.load(open(path)); m["updatedAt"]=today
+          m["platforms"].setdefault("windows",{}).update(version=ver,file=url,sha256=sha,date=today,notes=notes)
+          json.dump(m,open(path,"w"),indent=2); open(path,"a").write("\n")
+          ' updates.json "$ver" "$url" "$sha" "$today" "$NOTES"
+          git add updates.json
           if git diff --cached --quiet; then
-            echo "nothing changed — already published (idempotent no-op)"
+            echo "manifest unchanged — already published (idempotent no-op)"
           else
-            git commit -m "ci: publish (${NOTES})"
+            git commit -m "windows v$ver — $NOTES"
             git push
-            echo "published to terfin."
+            echo "published windows v$ver → $url"
           fi

@@ -125,10 +125,13 @@ class TerfinUpdateService {
       }
       return TerfinUpdateInfo(
         version: version,
-        // `file` is already a terfin-root-relative path (e.g. "windows/Moonfin_…exe"),
-        // the convention build-windows-local.ps1 writes — don't re-prefix the folder.
-        fileUrl: '$base/$file',
-        fileName: file.split('/').last,
+        // Binaries are published as GitHub Release assets, so `file` is an absolute URL
+        // (https://github.com/.../releases/download/vX/...). Use it directly; fall back to
+        // treating it as a terfin-root-relative path for any legacy/LAN-served entry.
+        fileUrl: file.startsWith('http') ? file : '$base/$file',
+        fileName: Uri.parse(file).pathSegments.isNotEmpty
+            ? Uri.parse(file).pathSegments.last
+            : file.split('/').last,
         sha256: sha,
         notes: entry['notes']?.toString(),
       );
