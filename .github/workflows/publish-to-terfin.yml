@@ -1,8 +1,10 @@
-name: Publish builds to terfin
+name: Publish Windows build to terfin
 
-# Takes the Windows .exe + Android .apk from a "Build All Platforms" run and publishes them to the
-# terfin distribution repo (artifact + sha256 + updates.json), which the in-app updater reads. Runs on a
-# GitHub-hosted runner so it has fast access to the artifacts (quantum can't pull them). Idempotent:
+# Takes the Windows .exe from a "Build All Platforms" run and publishes it to the terfin distribution
+# repo (artifact + sha256 + updates.json), which the in-app updater reads. Runs on a GitHub-hosted runner
+# so it has fast access to the artifact (quantum can't pull it). The .exe (~78 MB) fits under GitHub's
+# 100 MB git limit, so it's committed directly. ANDROID is built + published on quantum instead
+# (deploy-android.sh) — its APK exceeds the git limit, so it is LAN-served, never committed. Idempotent:
 # re-publishing the same version is a no-op (updates.json rewritten in place, commit only when changed).
 on:
   workflow_run:
@@ -35,13 +37,13 @@ jobs:
           [ -n "$notes" ] || notes='${{ github.event.workflow_run.head_commit.message }}'
           printf 'notes=%s\n' "$(printf '%s' "$notes" | head -1)" >> "$GITHUB_OUTPUT"
 
-      - name: Download Windows + Android artifacts
+      - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
           run-id: ${{ steps.meta.outputs.run_id }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
           path: artifacts
-          pattern: "{windows-exe,android}"
+          pattern: "windows-exe"
 
       - name: Checkout terfin
         uses: actions/checkout@v4
@@ -69,9 +71,7 @@ jobs:
           }
 
           exe=$(find ../artifacts -name 'Moonfin_Windows_v*.exe' | head -1 || true)
-          apk=$(find ../artifacts -name 'Moonfin_Android_v*.apk'  | head -1 || true)
           if [ -n "$exe" ]; then pub windows "$exe"; else echo "no windows exe in run"; fi
-          if [ -n "$apk" ]; then pub android "$apk";  else echo "no android apk in run"; fi
 
           git add -A
           if git diff --cached --quiet; then

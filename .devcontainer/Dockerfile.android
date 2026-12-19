@@ -1,0 +1,42 @@
+# Android builder for Moonfin-Core.
+#
+# Extends the pinned CUSTOM Flutter image (moonfin-flutter:3.47.9 — a fork build, so a stock Flutter
+# image won't do) with JDK 17 + the Android SDK, so `flutter build apk` runs in a container on quantum
+# with no host Android toolchain. Matches the project's android/app/build.gradle.kts:
+#   compileSdk 36 · build-tools 36.0.0 · NDK 28.2.13676358 · Gradle 9 / AGP 9 (needs JDK 17 to run).
+FROM moonfin-flutter:3.47.9
+
+USER root
+ENV ANDROID_SDK_ROOT=/opt/android-sdk \
+    ANDROID_HOME=/opt/android-sdk \
+    JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64 \
+    DEBIAN_FRONTEND=noninteractive
+
+# JDK 17 runs Gradle 9 / AGP 9 (the app still compiles to Java 11 bytecode).
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends openjdk-17-jdk-headless unzip curl \
+ && rm -rf /var/lib/apt/lists/*
+
+# Android command-line tools → sdkmanager.
+RUN mkdir -p "$ANDROID_SDK_ROOT/cmdline-tools" \
+ && curl -fsSL https://dl.google.com/android/repository/commandlinetools-linux-13114758_latest.zip -o /tmp/cmdtools.zip \
+ && unzip -q /tmp/cmdtools.zip -d "$ANDROID_SDK_ROOT/cmdline-tools" \
+ && mv "$ANDROID_SDK_ROOT/cmdline-tools/cmdline-tools" "$ANDROID_SDK_ROOT/cmdline-tools/latest" \
+ && rm /tmp/cmdtools.zip
+ENV PATH="$PATH:$ANDROID_SDK_ROOT/cmdline-tools/latest/bin:$ANDROID_SDK_ROOT/platform-tools"
+
+# Exactly the SDK packages the project needs (keeps the image lean-ish; NDK is the big one).
+RUN yes | sdkmanager --licenses >/dev/null \
+ && sdkmanager --install \
+      "platform-tools" \
+      "platforms;android-36" \
+      "build-tools;36.0.0" \
+      "ndk;28.2.13676358" >/dev/null \
+ && flutter config --android-sdk "$ANDROID_SDK_ROOT" \
+ && flutter doctor -v | sed -n '1,20p'
+
+# binutils → `readelf`, needed by Flutter's 16 KB page-size compatibility check on the release bundle.
+# Appended as its own layer so the big NDK layer above stays cached on rebuild.
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends binutils \
+ && rm -rf /var/lib/apt/lists/*
