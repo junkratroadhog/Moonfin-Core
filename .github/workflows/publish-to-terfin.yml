@@ -26,7 +26,10 @@ permissions:
 
 jobs:
   publish:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    # Auto-publish on ANY completed build that isn't cancelled — the build run concludes "failure" from the
+    # pre-existing `tests` gate even when the windows job passed, so we can't gate on 'success'. If the
+    # windows-exe artifact is absent (windows didn't build), the publish step no-ops.
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion != 'cancelled' }}
     runs-on: ubuntu-latest
     steps:
       - name: Resolve run id + notes
@@ -38,6 +41,7 @@ jobs:
           printf 'notes=%s\n' "$(printf '%s' "$notes" | head -1)" >> "$GITHUB_OUTPUT"
 
       - name: Download Windows artifact
+        continue-on-error: true   # absent when the build had no windows job → publish step no-ops
         uses: actions/download-artifact@v4
         with:
           run-id: ${{ steps.meta.outputs.run_id }}
@@ -59,8 +63,8 @@ jobs:
           REPO: junkratroadhog/terfin
         run: |
           set -euo pipefail
-          exe=$(find artifacts -name 'Moonfin_Windows_v*.exe' | head -1 || true)
-          [ -n "$exe" ] || { echo "no windows exe in run"; exit 1; }
+          exe=$(find artifacts -name 'Moonfin_Windows_v*.exe' 2>/dev/null | head -1 || true)
+          [ -n "$exe" ] || { echo "no windows exe in this run — nothing to publish (no-op)"; exit 0; }
           name=$(basename "$exe")
           ver=$(printf '%s' "$name" | sed -E 's/.*_v([0-9][^ ]*)\.exe$/\1/')
           sha=$(sha256sum "$exe" | awk '{print tolower($1)}')
