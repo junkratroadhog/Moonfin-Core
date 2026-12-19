@@ -1,0 +1,83 @@
+name: Publish builds to terfin
+
+# Takes the Windows .exe + Android .apk from a "Build All Platforms" run and publishes them to the
+# terfin distribution repo (artifact + sha256 + updates.json), which the in-app updater reads. Runs on a
+# GitHub-hosted runner so it has fast access to the artifacts (quantum can't pull them). Idempotent:
+# re-publishing the same version is a no-op (updates.json rewritten in place, commit only when changed).
+on:
+  workflow_run:
+    workflows: ["Build All Platforms"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Build All Platforms run id to publish (blank = this workflow_run)"
+        required: false
+      notes:
+        description: "Release notes recorded in updates.json + CHANGELOG"
+        required: true
+        default: "build"
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  publish:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Resolve run id + notes
+        id: meta
+        run: |
+          echo "run_id=${{ inputs.run_id || github.event.workflow_run.id }}" >> "$GITHUB_OUTPUT"
+          notes='${{ inputs.notes }}'
+          [ -n "$notes" ] || notes='${{ github.event.workflow_run.head_commit.message }}'
+          printf 'notes=%s\n' "$(printf '%s' "$notes" | head -1)" >> "$GITHUB_OUTPUT"
+
+      - name: Download Windows + Android artifacts
+        uses: actions/download-artifact@v4
+        with:
+          run-id: ${{ steps.meta.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: artifacts
+          pattern: "{windows-exe,android}"
+
+      - name: Checkout terfin
+        uses: actions/checkout@v4
+        with:
+          repository: junkratroadhog/terfin
+          token: ${{ secrets.TERFIN_PUSH_TOKEN }}
+          path: terfin
+
+      - name: Publish to terfin (reuses terfin/scripts/publish-build.sh)
+        env:
+          NOTES: ${{ steps.meta.outputs.notes }}
+        run: |
+          set -euo pipefail
+          cd terfin
+          git config user.name "moonfin-ci"
+          git config user.email "ci@users.noreply.github.com"
+          chmod +x scripts/publish-build.sh
+
+          pub() {   # $1 = platform key, $2 = artifact path
+            local plat="$1" f="$2" name ver
+            name=$(basename "$f")
+            ver=$(printf '%s' "$name" | sed -E 's/.*_v([0-9][^ ]*)\.(exe|apk)$/\1/')
+            # --no-push: each call just stages the manifest/artifact; we commit once below.
+            scripts/publish-build.sh "$plat" "$f" "$ver" "$NOTES" --no-push
+          }
+
+          exe=$(find ../artifacts -name 'Moonfin_Windows_v*.exe' | head -1 || true)
+          apk=$(find ../artifacts -name 'Moonfin_Android_v*.apk'  | head -1 || true)
+          if [ -n "$exe" ]; then pub windows "$exe"; else echo "no windows exe in run"; fi
+          if [ -n "$apk" ]; then pub android "$apk";  else echo "no android apk in run"; fi
+
+          git add -A
+          if git diff --cached --quiet; then
+            echo "nothing changed — already published (idempotent no-op)"
+          else
+            git commit -m "ci: publish (${NOTES})"
+            git push
+            echo "published to terfin."
+          fi
