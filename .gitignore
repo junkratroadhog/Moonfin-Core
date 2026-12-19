@@ -142,3 +142,14 @@ web/drift_worker.js.map
 # Tizen build output. Tizen was removed upstream; these are generated
 # NuGet/MSBuild artifacts.
 tizen/obj/
+# Widget Preview related
+.widget_preview/
+
+# Deployed coreweb build output (published to the moonfin-coreweb bind mount, not source).
+/webroot/
+# Editor/local tooling.
+.vscode/
+devtools_options.yaml
+# Android release signing — SECRET, never commit (lives on the build machine only).
+/android/app/release.keystore
+/android/keystore.properties

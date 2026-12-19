@@ -51,6 +51,44 @@ class DownloadItem {
       );
 }
 
+// One still-downloading copy of a title, from GET /versions/:tmdbId. Shown in the Play version-picker as
+// a greyed, non-selectable row with live progress (it becomes a playable version once it finishes).
+class InFlightVersion {
+  final String hash;
+  final String title;
+  final double progress; // 0..1
+  final String state;
+  final int speed; // bytes/s (down)
+  final int? eta; // seconds
+  final int size;
+  final String? resolution; // quality parsed from the release name (for the badge), e.g. '4K','1080p'
+  final List<String> languages; // spoken languages parsed from the release name
+
+  const InFlightVersion({
+    required this.hash,
+    required this.title,
+    required this.progress,
+    required this.state,
+    this.speed = 0,
+    this.eta,
+    this.size = 0,
+    this.resolution,
+    this.languages = const [],
+  });
+
+  factory InFlightVersion.fromJson(Map<String, dynamic> j) => InFlightVersion(
+        hash: (j['hash'] ?? '').toString(),
+        title: j['title'] as String? ?? '',
+        progress: (j['progress'] as num?)?.toDouble() ?? 0,
+        state: j['state'] as String? ?? '',
+        speed: (j['speed'] as num?)?.toInt() ?? 0,
+        eta: (j['eta'] as num?)?.toInt(),
+        size: (j['size'] as num?)?.toInt() ?? 0,
+        resolution: j['resolution'] as String?,
+        languages: (j['languages'] as List<dynamic>?)?.map((e) => e.toString()).toList() ?? const [],
+      );
+}
+
 class DownloadTotals {
   final int queueSize;
   final int diskFree;
@@ -142,6 +180,24 @@ class DownloadsService {
     return const DownloadsSnapshot();
   }
 
+  // In-flight (still downloading) copies of a title, by tmdb — downloader-scoped (not admin). Used by the
+  // Play version-picker to show downloading versions as greyed live-progress rows alongside playable ones.
+  Future<List<InFlightVersion>> getInFlightVersions(int tmdbId) async {
+    try {
+      final res = await _dio.get('$_baseUrl/versions/$tmdbId', options: _opts);
+      if (res.statusCode == 200 && res.data is Map<String, dynamic>) {
+        final raw = (res.data as Map<String, dynamic>)['downloading'] as List<dynamic>? ?? const [];
+        return raw
+            .whereType<Map<String, dynamic>>()
+            .map(InFlightVersion.fromJson)
+            .toList();
+      }
+    } catch (e) {
+      debugPrint('[DownloadsService] getInFlightVersions failed: $e');
+    }
+    return const [];
+  }
+
   Future<void> _post(String path) async {
     final res = await _dio.post('$_baseUrl$path', options: _opts);
     _check(res);
@@ -153,11 +209,34 @@ class DownloadsService {
   Future<void> pauseAll() => _post('/downloads/pauseAll');
   Future<void> resumeAll() => _post('/downloads/resumeAll');
 
-  // Always remove the files from disk (withData), so the download is wiped from the server and the
-  // Disk-free stat actually moves. The delete route is *arr-aware (unmonitors so it can't re-grab).
+  // Branch 1 — remove ONE copy: this torrent only (its files + *arr queue entry). The delete route is
+  // *arr-aware (unmonitors so it can't re-grab). Each downloads-popup row is its own torrent.
   Future<void> remove(String id, {bool withData = true}) async {
     final res = await _dio.delete(
       '$_baseUrl/downloads/$id${withData ? '?withData=1' : ''}',
+      options: _opts,
+    );
+    _check(res);
+  }
+
+  // Branch 2 — remove the WHOLE title: every torrent for it + the *arr movie/series + its Jellyseerr
+  // availability. Matched by tmdbId when known, else title (+ year). Used by the detail "Remove".
+  Future<void> purge({
+    int? tmdbId,
+    int? tvdbId,
+    String? title,
+    int? year,
+    String? type,
+  }) async {
+    final res = await _dio.post(
+      '$_baseUrl/downloads/purge',
+      data: {
+        if (tmdbId != null) 'tmdbId': tmdbId,
+        if (tvdbId != null) 'tvdbId': tvdbId,
+        if (title != null) 'title': title,
+        if (year != null) 'year': year,
+        if (type != null) 'type': type,
+      },
       options: _opts,
     );
     _check(res);

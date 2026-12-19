@@ -85,9 +85,17 @@ don't invent. See also `MOONFIN_PORT_SPEC.md` (feature map) and `CLAUDE.md` (bra
 - ✅ 1TamilMV catalog (`ui/screens/regional/regional_catalog_screen.dart`)
 - ✅ Seerr→Regional indexer tiles (`ui/screens/regional/seerr_regional_screen.dart`)
 - ✅ Admin Downloads manager (`ui/screens/admin/downloads/qbit_downloads_screen.dart` + `downloads_service.dart`)
+- ✅ Admin Indexers manager (`ui/screens/admin/indexers/indexers_screen.dart` + `indexers_service.dart`) —
+  port of the TV `views/Trackers`: installed list (favicon + health pill + Remove), public catalog
+  (Add/Retry), custom-indexer form (Torznab/Newznab), 1TamilMV hard-refresh (confirm-gated, live sync
+  progress). Every action is the default `ActionPillButton` (same as the picker's Play/Download), never a
+  bespoke flat button. Sidebar item next to Downloads (`Destinations.indexersManager`).
 - ✅ Detail "Download" button (relabel + role gate)
-- ⬜ Net-new remaining: **Indexers manager**, **Storage manager**, client-log upload, year-aware search
-  parity, library-delete *arr/qBit teardown.
+- ✅ Picker **Play** (an already-imported movie pick plays): `_playRelease()` in
+  `torrent_picker_dialog.dart` resolves the Jellyfin item → `PlaybackManager.playItems` → video player
+  route. (Previously listed as deferred — now wired; gated on the *arr `imported` flag.)
+- ⬜ Net-new remaining: **Storage manager**, client-log upload, year-aware search parity,
+  library-delete *arr/qBit teardown.
 
 ## Deploy
 
@@ -100,10 +108,16 @@ don't invent. See also `MOONFIN_PORT_SPEC.md` (feature map) and `CLAUDE.md` (bra
 
 The gotchas above are the distilled rules; this is the full trail so nothing's lost.
 
+- indexers: **Admin Indexers manager** — net-new port of the TV `views/Trackers` (installed list with
+  favicon + health pill + Remove, public catalog Add/Retry, custom Torznab/Newznab form, 1TamilMV
+  confirm-gated hard-refresh with live progress). Buttons are the default `ActionPillButton`, added a
+  `DetailIconPaths.add` plus-glyph, sidebar item next to Downloads. (`indexers_screen.dart`,
+  `indexers_service.dart`.)
+- picker: **Play now wired** (was deferred) — `_playRelease()` resolves the imported item and brings up
+  `PlaybackManager.playItems` → video-player route, so an already-downloaded movie pick plays.
 - picker: downloaded-content **Delete + "In Library"** restored — shared backend `/grab/status` now
   reports `completed` for an imported-but-qBit-cleared pick (consults *arr import history); the picker's
-  completed-state UI was already present. (`scraper-server.js`, parent repo). Play deferred (needs the
-  playback pipeline).
+  completed-state UI was already present. (`scraper-server.js`, parent repo).
 - catalog: **poster hover highlight** — scale to `MediaCard.focusScale` + focus-colour poster border,
   200ms `Curves.ease` (reuses the app's own card-focus treatment; matches the TV `.itemCard:focus`).
 - `c13649a` picker: stream the indexer search incrementally **on web** (fetch+getReader); live `N/total`.

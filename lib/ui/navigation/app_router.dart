@@ -57,9 +57,16 @@ import '../screens/seerr/seerr_collection_screen.dart';
 import '../screens/seerr/seerr_discover_screen.dart';
 import '../screens/seerr/seerr_person_screen.dart';
 import '../screens/seerr/seerr_requests_screen.dart';
+import '../screens/terfin/terfin_browse_screen.dart';
+import '../screens/terfin/terfin_collection_screen.dart';
+import '../screens/terfin/terfin_discover_screen.dart';
+import '../screens/terfin/terfin_person_screen.dart';
+import '../screens/terfin/terfin_requests_screen.dart';
 import '../screens/regional/regional_catalog_screen.dart';
 import '../screens/regional/seerr_regional_screen.dart';
+import '../screens/regional/terfin_regional_screen.dart';
 import '../screens/admin/downloads/qbit_downloads_screen.dart';
+import '../screens/admin/indexers/indexers_screen.dart';
 import '../screens/livetv/live_tv_channel_player_loader.dart';
 import '../screens/livetv/live_tv_guide_screen.dart';
 import '../screens/livetv/live_tv_player_screen.dart';
@@ -121,6 +128,7 @@ bool _adminAvailable() => !PlatformDetection.isTV && adminServerSupported();
 bool _isOfflineBlocked(String path) {
   return path.startsWith('/live-tv') ||
       path.startsWith('/seerr') ||
+      path.startsWith('/terfin') ||
       path.startsWith('/regional') ||
       path.startsWith('/downloads-admin') ||
       path.startsWith('/admin') ||
@@ -243,6 +251,7 @@ final appRouter = GoRouter(
     if (getIt<UserPreferences>().get(UserPreferences.kidsModeEnabled) &&
         (path.startsWith('/admin') ||
             path.startsWith('/seerr') ||
+            path.startsWith('/terfin') ||
             path.startsWith('/live-tv'))) {
       return Destinations.home;
     }
@@ -758,6 +767,10 @@ final appRouter = GoRouter(
       builder: (context, state) => const QbitDownloadsScreen(),
     ),
     GoRoute(
+      path: Destinations.indexersManager,
+      builder: (context, state) => const IndexersManagerScreen(),
+    ),
+    GoRoute(
       path: Destinations.seerrDiscover,
       builder: (context, state) => const SeerrDiscoverScreen(),
     ),
@@ -814,6 +827,71 @@ final appRouter = GoRouter(
           );
         }
         return SeerrPersonScreen(personId: personId);
+      },
+    ),
+
+    // Terfin — duplicate of the Seerr routes above, under /terfin/*.
+    GoRoute(
+      path: Destinations.terfinRegional,
+      builder: (context, state) => const TerfinRegionalScreen(),
+    ),
+    GoRoute(
+      path: Destinations.terfinDiscover,
+      builder: (context, state) => const TerfinDiscoverScreen(),
+    ),
+    GoRoute(
+      path: Destinations.terfinRequests,
+      builder: (context, state) => TerfinRequestsScreen(
+        initialTab: state.uri.queryParameters['tab'] == 'issues' ? 1 : 0,
+      ),
+    ),
+    GoRoute(
+      path: Destinations.terfinBrowse,
+      builder: (context, state) {
+        final params = state.uri.queryParameters;
+        return TerfinBrowseScreen(
+          filterId: params['filterId'],
+          filterName: params['filterName'],
+          mediaType: params['mediaType'],
+          filterType: params['filterType'],
+        );
+      },
+    ),
+    GoRoute(
+      path: Destinations.terfinMediaDetail,
+      pageBuilder: (_, state) => _detailPage(state, ({quickLook = false}) {
+        final rawId = state.pathParameters['itemId']!;
+        final kind = state.uri.queryParameters['mediaType'] == 'tv'
+            ? TmdbItemKind.tv
+            : TmdbItemKind.movie;
+        final ref = TmdbItemRef.tryParse(rawId) ?? TmdbItemRef(kind, rawId);
+        return ItemDetailScreen(
+          key: ValueKey(ref.itemId),
+          itemId: ref.itemId,
+          seerrTitle: state.uri.queryParameters['title'],
+          quickLook: quickLook,
+        );
+      }),
+    ),
+    GoRoute(
+      path: Destinations.terfinCollectionDetail,
+      builder: (context, state) {
+        final collectionId = state.pathParameters['collectionId']!;
+        return TerfinCollectionScreen(collectionId: collectionId);
+      },
+    ),
+    GoRoute(
+      path: Destinations.terfinPersonDetail,
+      builder: (context, state) {
+        final personId = state.pathParameters['personId']!;
+        final prefs = GetIt.instance<UserPreferences>();
+        if (prefs.get(UserPreferences.detailScreenStyle) != DetailScreenStyle.classic) {
+          return ItemDetailScreen(
+            key: ValueKey('tmdb:$personId'),
+            itemId: 'tmdb:$personId',
+          );
+        }
+        return TerfinPersonScreen(personId: personId);
       },
     ),
   ],

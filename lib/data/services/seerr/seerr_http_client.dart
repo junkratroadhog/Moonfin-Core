@@ -341,6 +341,7 @@ class SeerrHttpClient {
     _requireSuccess(response, 'deleteRequest');
   }
 
+
   Future<void> approveRequest(int requestId) async {
     await _postRequestAction(
       requestId,

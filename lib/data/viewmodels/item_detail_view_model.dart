@@ -14,6 +14,7 @@ import '../models/aggregated_item.dart';
 import '../models/lyrics.dart';
 import '../models/tmdb_item_ref.dart';
 import '../services/blocked_content_gate.dart';
+import '../services/picker/downloads_service.dart';
 import '../services/row_data_source.dart';
 import '../services/series_track_sync.dart';
 import '../repositories/item_mutation_repository.dart';
@@ -1453,6 +1454,36 @@ class ItemDetailViewModel extends ChangeNotifier {
       }
       debugPrint('[ItemDetailViewModel] Delete failed: $e');
       return const DeleteItemFailure();
+    }
+  }
+
+  /// Whole-title delete branch, run after the library item is deleted: hand the title to the existing
+  /// `/downloads/purge` endpoint so its torrents + the *arr movie/series + the Jellyseerr availability
+  /// all go too (otherwise the still-seeding download re-imports and it "comes back"). Matched by
+  /// tmdbId when known, else title+year. Only for *arr-managed kinds; best-effort and non-fatal.
+  Future<void> purgeTitleAfterDelete() async {
+    final it = _item;
+    final s = _seerr?.state;
+    final type = it?.type ?? (s?.isTv == true ? 'Series' : 'Movie');
+    if (type != 'Movie' && type != 'Series') return;
+    final title = (it?.name.isNotEmpty == true)
+        ? it!.name
+        : (s?.movie?.title ?? s?.tv?.name ?? s?.tv?.title);
+    if (title == null || title.isEmpty) return;
+    final providerTmdb = (it?.rawData['ProviderIds'] is Map)
+        ? (it!.rawData['ProviderIds'] as Map)['Tmdb']
+        : null;
+    final tmdbId = int.tryParse('${providerTmdb ?? ''}') ??
+        ((s != null && s.tmdbId != 0) ? s.tmdbId : null);
+    try {
+      await DownloadsService().purge(
+        tmdbId: tmdbId,
+        title: title,
+        year: it?.productionYear,
+        type: type,
+      );
+    } catch (e) {
+      debugPrint('[ItemDetailViewModel] purgeTitleAfterDelete failed: $e');
     }
   }
 

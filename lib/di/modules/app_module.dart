@@ -21,6 +21,7 @@ import '../../data/services/blocked_content_gate.dart';
 import '../../data/services/library_scope_service.dart';
 import '../../data/services/media_server_client_factory.dart';
 import '../../data/repositories/seerr_repository.dart';
+import '../../data/repositories/terfin_repository.dart';
 import '../../data/repositories/tmdb_repository.dart';
 import '../../data/repositories/user_views_repository.dart';
 import '../../data/repositories/search_repository.dart';
@@ -62,9 +63,11 @@ import '../../data/services/user_data_sync.dart';
 import '../../data/services/theme_music_service.dart';
 import '../../data/viewmodels/media_bar_view_model.dart';
 import '../../data/viewmodels/seerr_discover_view_model.dart';
+import '../../data/viewmodels/terfin_discover_view_model.dart';
 import '../../playback/current_playing_item.dart';
 import '../../playback/external_player_service.dart';
 import '../../preference/seerr_preferences.dart';
+import '../../preference/terfin_preferences.dart';
 import '../../preference/user_preferences.dart';
 import '../../ui/navigation/app_router.dart';
 import '../../ui/navigation/destinations.dart';
@@ -84,6 +87,8 @@ void resetUserScopedSingletons() {
 
   unregister<SeerrDiscoverViewModel>();
   unregister<SeerrRepository>();
+  unregister<TerfinDiscoverViewModel>();
+  unregister<TerfinRepository>();
   unregister<HomeViewModel>();
   unregister<MediaBarViewModel>();
   unregister<MultiServerRepository>();
@@ -261,6 +266,12 @@ void registerAppModule() {
       _getIt<SessionRepository>(),
     ),
   );
+  _getIt.registerLazySingleton(
+    () => TerfinPreferences(
+      _getIt<PreferenceStore>(),
+      _getIt<SessionRepository>(),
+    ),
+  );
   _getIt.registerLazySingleton<SyncService>(
     () => SyncService(_getIt<OfflineRepository>(), _getIt<PendingRatingStore>()),
   );
@@ -390,6 +401,19 @@ void _registerUserScopedSingletons() {
     () async => SeerrDiscoverViewModel(
       await _getIt.getAsync<SeerrRepository>(),
       _getIt<SeerrPreferences>(),
+    ),
+  );
+  _getIt.registerLazySingletonAsync<TerfinRepository>(
+    () async => TerfinRepository(
+      _getIt<PreferenceStore>(),
+      _getIt<SessionRepository>(),
+      _getIt<MediaServerClient>(),
+    ),
+  );
+  _getIt.registerLazySingletonAsync<TerfinDiscoverViewModel>(
+    () async => TerfinDiscoverViewModel(
+      await _getIt.getAsync<TerfinRepository>(),
+      _getIt<TerfinPreferences>(),
     ),
   );
 }

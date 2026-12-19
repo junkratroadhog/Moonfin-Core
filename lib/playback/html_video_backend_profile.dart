@@ -1,16 +1,71 @@
 
+import 'dart:ui' show PlatformDispatcher;
+
+import '../preference/preference_constants.dart';
 import '../preference/user_preferences.dart';
 import '../util/platform_detection.dart';
 
 import 'device_profile_builder.dart';
 import 'known_defects.dart';
 
+/// The tallest display the client could render onto, in physical pixels. Reads
+/// both each view's own surface and the monitor it sits on and takes the
+/// larger, so a windowed browser on a 4K monitor still reports 4K rather than
+/// the current window size. Returns 0 when nothing can be read.
+int _clientDisplayHeightPx() {
+  var tallest = 0;
+  for (final view in PlatformDispatcher.instance.views) {
+    for (final h in <double>[
+      view.physicalSize.height,
+      view.display.size.height,
+    ]) {
+      if (h.isFinite && h.round() > tallest) tallest = h.round();
+    }
+  }
+  return tallest;
+}
+
+/// The smallest standard resolution tier that still covers a panel [heightPx]
+/// tall, so the stream never drops below the display but never climbs past
+/// what it can show. [MaxVideoResolution.auto] when the height is unknown.
+MaxVideoResolution _resolutionTierForHeight(int heightPx) {
+  if (heightPx <= 0) return MaxVideoResolution.auto;
+  if (heightPx <= MaxVideoResolution.res480p.height) {
+    return MaxVideoResolution.res480p;
+  }
+  if (heightPx <= MaxVideoResolution.res720p.height) {
+    return MaxVideoResolution.res720p;
+  }
+  if (heightPx <= MaxVideoResolution.res1080p.height) {
+    return MaxVideoResolution.res1080p;
+  }
+  return MaxVideoResolution.res2160p;
+}
+
+/// The narrower of two resolution caps by height. [MaxVideoResolution.auto]
+/// means no cap, so it yields to any concrete tier.
+MaxVideoResolution _narrowerResolution(
+  MaxVideoResolution a,
+  MaxVideoResolution b,
+) {
+  if (a == MaxVideoResolution.auto) return b;
+  if (b == MaxVideoResolution.auto) return a;
+  return a.height <= b.height ? a : b;
+}
+
 Map<String, dynamic> buildHtmlVideoBackendDeviceProfile(
   UserPreferences prefs, {
   bool useProgressiveTranscode = false,
 }) {
   final maxBitrate = int.tryParse(prefs.get(UserPreferences.maxBitrate));
-  final maxResolution = prefs.get(UserPreferences.maxVideoResolution);
+  // Client-resource cap: a browser gains nothing from a stream taller than its
+  // display, and decoding one spends the client's CPU/GPU and bandwidth where
+  // the server can deliver the panel resolution instead. Rebuilt per playback
+  // so it follows the current display; only ever narrows the user's own cap.
+  final maxResolution = _narrowerResolution(
+    prefs.get(UserPreferences.maxVideoResolution),
+    _resolutionTierForHeight(_clientDisplayHeightPx()),
+  );
   final audioFallbackCodec = prefs.resolveAudioFallbackCodec();
   final audioCapabilityProfile = prefs.detectedAudioCapabilities;
 

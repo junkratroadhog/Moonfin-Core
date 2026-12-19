@@ -111,6 +111,8 @@ import '../../widgets/rating_display.dart';
 import '../../widgets/personal_rating_dialog.dart';
 import '../../widgets/track_action_dialog.dart';
 import '../../widgets/track_selector_dialog.dart';
+import '../../widgets/version_chooser.dart';
+import '../../../data/services/picker/downloads_service.dart';
 import '../../widgets/remote_play_to_session_dialog.dart';
 import '../../widgets/fullscreen_backdrop_switcher.dart';
 import '../../widgets/seerr_icons.dart';
@@ -223,10 +225,14 @@ void _deleteItemInBackground(
   required bool isPlaylist,
 }) {
   unawaited(
-    viewModel.deleteItem().then((failure) {
+    viewModel.deleteItem().then((failure) async {
       // Ask for the refresh before looking for a context, otherwise a missing
       // navigator would also skip the refresh.
       if (failure == null) {
+        // Whole-title branch: purge the title's torrents + *arr movie + Seerr
+        // availability so the refreshed views show the real state and it can't
+        // re-import. (No-op for non-*arr kinds like playlists.)
+        await viewModel.purgeTitleAfterDelete();
         homeRefreshBus.requestNowOrAfterNavigation();
       }
 
@@ -7460,6 +7466,12 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
               tmdbId: parsedTmdb,
               title: item.name.isNotEmpty ? item.name : (seerr?.state.displayTitle ?? ''),
               year: item.productionYear ?? seerrYear,
+              // Play from the download popup goes through the SAME version chooser as the title's Play
+              // button: close the popup, then play this title (the chooser appears when there's a choice).
+              onPlay: (_) {
+                Navigator.of(context).maybePop();
+                _play(context, item);
+              },
             );
           },
         ),
@@ -8864,6 +8876,66 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     );
   }
 
+  // Re-fetch the title's CURRENT merged item (all its media sources) from the server. The cached item can
+  // be stale if extra versions merged in after the detail opened — using it for Play then shows the wrong
+  // popup state and can't resolve a picked version (falls back to the first source). Lightweight direct
+  // fetch (no viewModel reload → no rebuild/unmount). null on failure.
+  Future<AggregatedItem?> _freshItemWithSources(AggregatedItem item) async {
+    if (!GetIt.instance.isRegistered<MediaServerClient>()) return null;
+    try {
+      final client = GetIt.instance<MediaServerClient>();
+      final tmdb = item.tmdbId;
+      final resp = await client.itemsApi.getItems(
+        recursive: true,
+        includeItemTypes: const ['Movie'],
+        searchTerm: item.name.isNotEmpty ? item.name : null,
+        fields: 'MediaSources,MediaStreams,ProviderIds',
+        limit: 25,
+      );
+      final items = (resp['Items'] as List?)?.whereType<Map>().toList() ?? const [];
+      if (items.isEmpty) return null;
+      Map? best;
+      for (final it in items) {
+        if (tmdb != null && ((it['ProviderIds'] as Map?)?['Tmdb']?.toString() == tmdb)) {
+          best = it;
+          break;
+        }
+        best ??= it;
+      }
+      if (best == null) return null;
+      return AggregatedItem(
+        id: best['Id']?.toString() ?? item.id,
+        serverId: item.serverId,
+        rawData: best.cast<String, dynamic>(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  // Fetch the item SCOPED to a specific media source — the same call the Version chip uses
+  // (getItem(itemId, mediaSourceId:)). The returned item is framed around that source, so the player
+  // plays THAT version instead of the resolver re-picking the item's primary source. null on failure.
+  Future<AggregatedItem?> _itemForSource(
+    String itemId,
+    String? serverId,
+    String sourceId,
+  ) async {
+    if (!GetIt.instance.isRegistered<MediaServerClient>()) return null;
+    try {
+      final client = GetIt.instance<MediaServerClient>();
+      final data = await client.itemsApi.getItem(itemId, mediaSourceId: sourceId);
+      if (data.isEmpty) return null;
+      return AggregatedItem(
+        id: itemId,
+        serverId: serverId ?? client.baseUrl,
+        rawData: data,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _play(
     BuildContext context,
     AggregatedItem item, {
@@ -8871,7 +8943,72 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     int? forceMaxBitrateMbps,
     bool forceTranscode = false,
     bool openInExternalPlayer = false,
+    bool skipVersionPrompt = false,
+    String? overrideMediaSourceId, // play THIS source directly (version pick) without touching the selection
   }) async {
+    // Ask which version to play (Plex/Jellyfin-style) when there's a choice: more than one playable
+    // version, OR a copy still downloading (shown greyed with live progress). With exactly one playable
+    // version and nothing downloading, play straight away — no popup. Not on a resume (that continues the
+    // version already playing). The shared chooser is the SAME one every Play entry point uses.
+    if (!skipVersionPrompt && !resume) {
+      final tmdbId = int.tryParse(item.tmdbId ?? '');
+      // Refresh the version set from the server first. The cached item can be stale (extra versions may
+      // have merged in after the detail opened), which made Play inconsistent — sometimes the popup,
+      // sometimes a direct play — and made picked versions fall back to the first source (only the 720p
+      // played). Using the fresh item for BOTH the decision and playback fixes both.
+      final fresh = await _freshItemWithSources(item);
+      if (!mounted) return;
+      // Decide from whichever view knows about MORE versions (the cached item OR the fresh fetch), so a
+      // flaky/failed fresh fetch that returns 1 (or null) can never hide the popup for a title that
+      // actually has multiple versions — that was the "sometimes it asks, sometimes not" inconsistency.
+      final src = (fresh != null && fresh.mediaSources.length >= item.mediaSources.length)
+          ? fresh
+          : item;
+      var showChooser = src.mediaSources.length > 1;
+      if (!showChooser && tmdbId != null) {
+        final inflight = await DownloadsService().getInFlightVersions(tmdbId);
+        if (!mounted) return;
+        showChooser = inflight.isNotEmpty;
+      }
+      if (showChooser) {
+        final chosenId = await VersionChooser.show(
+          context,
+          playable: src.mediaSources,
+          tmdbId: tmdbId,
+          selectedId: widget.selectedMediaSourceId,
+          title: item.name,
+        );
+        if (!mounted || chosenId == null) return; // cancelled
+        // Fetch the item SCOPED to the chosen source (the proven Version-chip data path) and play that —
+        // so the player resolves to THAT version instead of falling back to the primary (720p). Done via
+        // a direct getItem, not a viewModel reload, so this screen isn't rebuilt/unmounted mid-launch.
+        final scoped = await _itemForSource(src.id, item.serverId, chosenId);
+        if (!mounted) return;
+        return _play(
+          context,
+          scoped ?? src,
+          resume: resume,
+          forceMaxBitrateMbps: forceMaxBitrateMbps,
+          forceTranscode: forceTranscode,
+          openInExternalPlayer: openInExternalPlayer,
+          skipVersionPrompt: true,
+          overrideMediaSourceId: chosenId,
+        );
+      }
+      // Single version and nothing downloading → play the fresh item straight away (consistent, and
+      // guaranteed to resolve the real source rather than a stale fallback).
+      if (fresh != null) {
+        return _play(
+          context,
+          fresh,
+          resume: resume,
+          forceMaxBitrateMbps: forceMaxBitrateMbps,
+          forceTranscode: forceTranscode,
+          openInExternalPlayer: openInExternalPlayer,
+          skipVersionPrompt: true,
+        );
+      }
+    }
     if (_playLaunchInFlight) return;
     _playLaunchInFlight = true;
     try {
@@ -8885,6 +9022,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
         item,
         resume: resume,
         forceTranscode: forceTranscode,
+        mediaSourceId: overrideMediaSourceId,
         useExternalPlayer:
             openInExternalPlayer ||
             (PlatformDetection.isTV &&
@@ -9508,9 +9646,10 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     bool resume = false,
     bool forceTranscode = false,
     bool useExternalPlayer = false,
+    String? mediaSourceId, // explicit source to play (version picker) → overrides the stateful selection
   }) async {
     final manager = GetIt.instance<PlaybackManager>();
-    final mediaStreams = _mediaStreamsForCurrentSelection(item);
+    final mediaStreams = _mediaStreamsForCurrentSelection(item, mediaSourceId);
     final audioStreams = mediaStreams
         .where((s) => s['Type'] == 'Audio')
         .toList();
@@ -10223,7 +10362,7 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
               useExternalPlayer: useExternalPlayer,
             );
             ensureLaunchStillWanted(launchSession);
-            final selectedMediaSourceId = widget.selectedMediaSourceId;
+            final selectedMediaSourceId = mediaSourceId ?? widget.selectedMediaSourceId;
             final dvForceTranscode =
                 !isAudio &&
                 context.mounted &&
@@ -10416,11 +10555,12 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
   }
 
   List<Map<String, dynamic>> _mediaStreamsForCurrentSelection(
-    AggregatedItem item,
-  ) {
+    AggregatedItem item, [
+    String? overrideSourceId,
+  ]) {
     final selectedSource = selectedMediaSourceForItem(
       item,
-      widget.selectedMediaSourceId,
+      overrideSourceId ?? widget.selectedMediaSourceId,
     );
     return mediaStreamsForItem(item, selectedSource);
   }
@@ -10950,38 +11090,33 @@ class DetailActionButtonsState extends State<DetailActionButtons> {
     }
   }
 
+  // Enriched rows for the Version chip's selector — delegates to the shared builder so the chip and the
+  // play-time chooser show identical rows (quality/codec/HDR badges + size•container•bitrate•audio).
+  List<TrackOption> _versionTrackOptions(
+    BuildContext context,
+    List<Map<String, dynamic>> sources,
+  ) =>
+      buildVersionOptions(context, sources);
+
+  int _currentVersionIndex(List<Map<String, dynamic>> sources) {
+    final idx = widget.selectedMediaSourceId != null
+        ? sources.indexWhere((s) => s['Id'] == widget.selectedMediaSourceId)
+        : 0;
+    return idx >= 0 ? idx : 0;
+  }
+
   void _showVersionSelector(
     BuildContext context,
     List<Map<String, dynamic>> sources,
   ) async {
-    final currentIdx = widget.selectedMediaSourceId != null
-        ? sources.indexWhere((s) => s['Id'] == widget.selectedMediaSourceId)
-        : 0;
     final result = await TrackSelectorDialog.show(
       context,
       title: AppLocalizations.of(context).selectVersion,
-      options: sources.asMap().entries.map((entry) {
-        final s = entry.value;
-        final name =
-            s['Name'] as String? ??
-            AppLocalizations.of(context).versionNumber(entry.key + 1);
-        final bitrate = s['Bitrate'] as int?;
-        final container = s['Container'] as String?;
-        final subtitle = [
-          if (container != null) container.toUpperCase(),
-          if (bitrate != null) '${(bitrate / 1000000).toStringAsFixed(1)} Mbps',
-        ].join(' | ');
-        return TrackOption(
-          label: name,
-          subtitle: subtitle.isNotEmpty ? subtitle : null,
-          labelMaxLines: null,
-        );
-      }).toList(),
-      selectedIndex: currentIdx >= 0 ? currentIdx : 0,
+      options: _versionTrackOptions(context, sources),
+      selectedIndex: _currentVersionIndex(sources),
     );
     if (result != null && result < sources.length) {
-      final id = sources[result]['Id']?.toString();
-      widget.onSelectedMediaSourceChanged(id);
+      widget.onSelectedMediaSourceChanged(sources[result]['Id']?.toString());
     }
   }
 

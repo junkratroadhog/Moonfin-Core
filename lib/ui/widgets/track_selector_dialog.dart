@@ -111,7 +111,7 @@ Future<T?> showStyledPlayerDialog<T>(
                   const SizedBox(height: 4),
                   Container(height: 1, color: Colors.white.withValues(alpha: 0.08)),
                   const SizedBox(height: 4),
-                  _TrackRow(
+                  TrackRow(
                     option: TrackOption(label: AppLocalizations.of(dialogContext).cancel),
                     isSelected: false,
                     onTap: () => Navigator.pop(dialogContext),
@@ -196,6 +196,24 @@ class TrackOption {
   /// rather than picks a track.
   final IconData? icon;
 
+  /// A disabled row is greyed and non-selectable — e.g. a version that is still
+  /// downloading (shown with live progress in its subtitle, not yet playable).
+  final bool enabled;
+
+  /// Optional widget pinned to the right edge of the row (e.g. a quality badge
+  /// with the file size beneath it). Not dimmed with the row, so it stays legible.
+  final Widget? trailing;
+
+  /// Optional rich replacement for the plain [subtitle] text — e.g. a detail line
+  /// plus a row of language chips with a "+N" overflow. When set, it is rendered
+  /// in place of [subtitle].
+  final Widget? subtitleWidget;
+
+  /// Whether to show the leading selection mark (check / radio circle). False for
+  /// tap-to-act lists like the version picker, where a row plays on click rather
+  /// than toggling a selection.
+  final bool showSelectionMark;
+
   const TrackOption({
     required this.label,
     this.subtitle,
@@ -205,6 +223,10 @@ class TrackOption {
     this.scrollLabel = false,
     this.scrollSubtitle = false,
     this.icon,
+    this.enabled = true,
+    this.trailing,
+    this.subtitleWidget,
+    this.showSelectionMark = true,
   });
 }
 
@@ -246,7 +268,7 @@ class TrackSelectorDialog {
                         color: Colors.white.withValues(alpha: 0.08),
                       ),
                     ),
-                  _TrackRow(
+                  TrackRow(
                     option: options[i],
                     isSelected: selectedIndex == i,
                     autofocus:
@@ -260,14 +282,15 @@ class TrackSelectorDialog {
   }
 }
 
-class _TrackRow extends StatefulWidget {
+class TrackRow extends StatefulWidget {
   final TrackOption option;
   final bool isSelected;
   final VoidCallback onTap;
   final bool autofocus;
   final bool dimmed;
 
-  const _TrackRow({
+  const TrackRow({
+    super.key,
     required this.option,
     required this.isSelected,
     required this.onTap,
@@ -276,10 +299,10 @@ class _TrackRow extends StatefulWidget {
   });
 
   @override
-  State<_TrackRow> createState() => _TrackRowState();
+  State<TrackRow> createState() => TrackRowState();
 }
 
-class _TrackRowState extends State<_TrackRow> {
+class TrackRowState extends State<TrackRow> {
   final _prefs = GetIt.instance<UserPreferences>();
   final _focusNode = FocusNode();
   bool _isFocused = false;
@@ -306,18 +329,23 @@ class _TrackRowState extends State<_TrackRow> {
   @override
   Widget build(BuildContext context) {
     final focusColor = Color(_prefs.get(UserPreferences.focusColor).colorValue);
-    final labelColor = widget.dimmed
+    // A disabled option (e.g. a still-downloading version) reads like a dimmed row and can't be chosen.
+    final disabled = !widget.option.enabled;
+    final dim = widget.dimmed || disabled;
+    final labelColor = dim
       ? Colors.white.withValues(alpha: 0.5)
       : Colors.white.withValues(alpha: _isFocused ? 0.95 : 0.8);
-    final subtitleColor = widget.dimmed
+    final subtitleColor = dim
       ? Colors.white.withValues(alpha: 0.35)
       : Colors.white.withValues(alpha: _isFocused ? 0.72 : 0.6);
 
     return Focus(
       focusNode: _focusNode,
-      autofocus: widget.autofocus,
+      autofocus: widget.autofocus && !disabled,
+      canRequestFocus: !disabled,
       onKeyEvent: (_, event) {
-        if (event is KeyDownEvent &&
+        if (!disabled &&
+            event is KeyDownEvent &&
             (event.logicalKey == LogicalKeyboardKey.select ||
                 event.logicalKey == LogicalKeyboardKey.enter)) {
           widget.onTap();
@@ -326,10 +354,10 @@ class _TrackRowState extends State<_TrackRow> {
         return KeyEventResult.ignored;
       },
       child: GestureDetector(
-        onTap: widget.onTap,
+        onTap: disabled ? null : widget.onTap,
         child: Container(
           width: double.infinity,
-          color: _isFocused ? focusColor.withValues(alpha: 0.2) : Colors.transparent,
+          color: _isFocused && !disabled ? focusColor.withValues(alpha: 0.2) : Colors.transparent,
           padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 14),
           child: Row(
             children: [
@@ -338,12 +366,14 @@ class _TrackRowState extends State<_TrackRow> {
                   padding: const EdgeInsets.only(right: 12),
                   child: Icon(icon, color: Colors.white70, size: 20),
                 )
-              else if (widget.isSelected)
+              // Selection marks only for lists that toggle a selection. A tap-to-act list (version
+              // picker) sets showSelectionMark:false → no check/radio circle at all.
+              else if (widget.option.showSelectionMark && widget.isSelected)
                 Padding(
                   padding: const EdgeInsets.only(right: 12),
                   child: Icon(Icons.check_circle, color: AppColorScheme.accent, size: 20),
                 )
-              else
+              else if (widget.option.showSelectionMark)
                 const Padding(
                   padding: EdgeInsets.only(right: 12),
                   child: Icon(Icons.radio_button_unchecked, color: Colors.white38, size: 20),
@@ -367,7 +397,15 @@ class _TrackRowState extends State<_TrackRow> {
                                 ? TextOverflow.ellipsis
                                 : null,
                       ),
-                    if (widget.option.subtitle != null)
+                    if (widget.option.subtitleWidget case final sw?)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: DefaultTextStyle.merge(
+                          style: TextStyle(fontSize: 12, color: subtitleColor),
+                          child: sw,
+                        ),
+                      )
+                    else if (widget.option.subtitle != null)
                       (widget.option.scrollSubtitle
                           ? MarqueeText(
                               text: widget.option.subtitle!,
@@ -394,7 +432,7 @@ class _TrackRowState extends State<_TrackRow> {
                           children: widget.option.badges
                               .map((badge) => _OptionBadge(
                                     label: badge,
-                                    dimmed: widget.dimmed,
+                                    dimmed: dim,
                                   ))
                               .toList(growable: false),
                         ),
@@ -402,6 +440,11 @@ class _TrackRowState extends State<_TrackRow> {
                   ],
                 ),
               ),
+              if (widget.option.trailing case final t?)
+                Padding(
+                  padding: const EdgeInsets.only(left: 12),
+                  child: t,
+                ),
             ],
           ),
         ),

@@ -10,11 +10,13 @@ import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../data/models/aggregated_item.dart';
+import '../../../data/services/picker/downloads_service.dart';
 import '../../../data/services/picker/picker_models.dart';
 import '../../../data/services/picker/picker_service.dart';
 import '../../navigation/destinations.dart';
 import '../action_pill_button.dart';
 import '../detail_glyph.dart';
+import '../version_chooser.dart';
 
 // "Pick a Torrent" — a faithful Flutter port of the TV app's SelectTorrentPopup
 // (tv-client/packages/app/src/components/seerr/SelectTorrentPopup.js + .module.less).
@@ -68,7 +70,8 @@ class _Dl {
   final double progress; // 0..1
   final String? hash;
   final bool imported; // true once the *arr imported it → the row may offer Play (see completed branch)
-  const _Dl(this.status, {this.progress = 0, this.hash, this.imported = false});
+  final bool inClient; // true only when this release's own torrent is live in qBit → gates Delete
+  const _Dl(this.status, {this.progress = 0, this.hash, this.imported = false, this.inClient = false});
 }
 
 // Remembered Sort/Quality across popups (SharedPreferences, mirrors the TV localStorage mfp.* keys).
@@ -140,7 +143,16 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
 
   List<TorrentRelease> _releases = [];
   Map<String, _Dl> _dl = {};
-  bool _dlLoaded = false; // false until the first /grab/status for the current list resolves
+  // Remembers resolved 'completed' status across dialog opens (keyed by _keyOf). On a reopen the row can
+  // paint Play/Delete on the FIRST frame instead of flashing Download until the first /grab/status
+  // round-trip lands (that round-trip is ~1s because the backend scans *arr import history). Only the
+  // terminal 'completed' state is memoised; transient states (downloading/sending) are not.
+  static final Map<String, _Dl> _statusMemo = {};
+  // False until per-release status is authoritative for the current list — either the backend embedded it
+  // (preset / cached /releases, both `statusResolved`) or the first /grab/status poll has returned. While
+  // false, a row with no known status shows a reserved-width placeholder (NOT Download) so it never
+  // flashes the wrong button before resolving — matching the TV app's SelectTorrentPopup.
+  bool _dlLoaded = false;
   bool _searching = false;
   String? _error;
   int? _progDone;
@@ -191,14 +203,37 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
       ..setString(_kSortDir, _dir);
   }
 
+  // Build the initial per-release state from the status the backend embedded in the releases, so an
+  // already-downloaded row paints Play/Delete (or Cancel+progress) on the FIRST frame instead of waiting
+  // for the first /grab/status poll. Also warms the cross-open memo for instant reopens.
+  Map<String, _Dl> _seedFromReleases(List<TorrentRelease> rels) {
+    final m = <String, _Dl>{};
+    for (final r in rels) {
+      final s = r.grabStatus;
+      if (s == 'completed' || s == 'downloading') {
+        final k = _keyOf(r);
+        final d = _Dl(s!, progress: s == 'completed' ? 1.0 : 0.0, hash: r.grabHash, imported: r.imported, inClient: r.inClient);
+        m[k] = d;
+        if (s == 'completed') _statusMemo[k] = d;
+      }
+    }
+    return m;
+  }
+
   // On open: preset mode shows the row's own magnets; otherwise show cached results instantly, only
   // stream if nothing is cached. Repeat opens are therefore instant; Refresh always re-streams fresh.
   Future<void> _openLoad() async {
     final preset = widget.presetReleases;
     if (preset != null) {
       setState(() {
-        _dl = {};
-        _dlLoaded = false;
+        // Seed from the local memo + the catalog's embedded status, then show buttons immediately
+        // (`_dlLoaded = true`): a known-downloading/completed row (this device, via memo) paints
+        // Cancel/Play instantly, and everything else shows Download with NO placeholder delay. A row
+        // that's actually downloading on ANOTHER device shows Download for the moment it takes the poll
+        // below to confirm, then flips to Cancel — and that's harmless: /grab is idempotent (qBit dedupes
+        // by infohash, Radarr monitor + registry upsert are no-ops), so a stray click can't double-grab.
+        _dl = _seedFromReleases(preset);
+        _dlLoaded = true;
         _error = null;
         _progDone = null;
         _progTotal = null;
@@ -216,7 +251,7 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
     }
     setState(() {
       _dl = {};
-      _dlLoaded = false;
+      _dlLoaded = false; // placeholder until the cache fetch (or poll) resolves status
       _error = null;
       _progDone = null;
       _progTotal = null;
@@ -230,6 +265,8 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
       if (cached.releases.isNotEmpty) {
         setState(() {
           _releases = cached.releases;
+          _dl = _seedFromReleases(cached.releases);
+          _dlLoaded = cached.statusResolved; // authoritative when the backend embedded status
           _searching = false;
         });
         _pollStatus();
@@ -322,7 +359,8 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
       setState(() {
         final next = Map<String, _Dl>.of(_dl);
         st.forEach((k, v) {
-          if (next[k]?.status == 'sending') return; // don't clobber an in-flight grab
+          final s = next[k]?.status;
+          if (s == 'sending' || s == 'deleting') return; // don't clobber an in-flight grab/delete
           if (v is Map<String, dynamic>) {
             final g = GrabStatus.fromJson(v);
             next[k] = _Dl(
@@ -330,14 +368,24 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
               progress: g.progress > 1.0 ? g.progress / 100.0 : g.progress,
               hash: g.hash,
               imported: g.imported,
+              inClient: g.inClient,
             );
+            // Memoise an ACTIVE state ('completed' → Play/Delete, 'downloading' → Cancel+progress) so a
+            // reopen paints the right button on the FIRST frame; drop it on any other state ('gone' /
+            // removed) so a no-longer-active row can't resurrect the wrong button on the next open.
+            if (g.status == 'completed' || g.status == 'downloading') {
+              _statusMemo[k] = next[k]!;
+            } else {
+              _statusMemo.remove(k);
+            }
           }
         });
         _dl = next;
-        _dlLoaded = true;
+        _dlLoaded = true; // first full status in → unknown rows may now show Download, not placeholder
       });
     } catch (_) {
-      if (mounted) setState(() => _dlLoaded = true); // first status in (even on error → Download)
+      // Even on error the first attempt is done → let unknown rows fall back to Download (no stuck placeholder).
+      if (mounted) setState(() => _dlLoaded = true);
     }
   }
 
@@ -353,7 +401,9 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
         mediaType: widget.mediaType,
       );
       if (!mounted) return;
-      setState(() => _dl = {..._dl, k: _Dl('downloading', progress: 0, hash: hash)});
+      final d = _Dl('downloading', progress: 0, hash: hash, inClient: true);
+      _statusMemo[k] = d; // remember immediately so a close+reopen before the first poll still shows Cancel
+      setState(() => _dl = {..._dl, k: d});
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -366,6 +416,7 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
   Future<void> _onCancel(TorrentRelease rel) async {
     final k = _keyOf(rel);
     final hash = _dl[k]?.hash;
+    _statusMemo.remove(k); // forget it so a reopen shows Download again, not Cancel
     setState(() => _dl = {..._dl}..remove(k)); // back to Download immediately
     try {
       await _service.cancelGrab(hash: hash, key: k);
@@ -375,14 +426,15 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
   Future<void> _onDelete(TorrentRelease rel) async {
     final k = _keyOf(rel);
     final hash = _dl[k]?.hash;
-    setState(() => _dl = {..._dl, k: const _Dl('sending')}); // disable the row while it tears down
+    setState(() => _dl = {..._dl, k: const _Dl('deleting')}); // disable the row while it tears down
     try {
       final ok = await _service.deleteGrab(hash: hash, key: k);
       if (!mounted) return;
       if (ok) {
+        _statusMemo.remove(k); // forget it so a reopen shows Download again, not Play/Delete
         setState(() => _dl = {..._dl}..remove(k));
       } else {
-        setState(() => _dl = {..._dl, k: _Dl('completed', hash: hash)});
+        setState(() => _dl = {..._dl, k: _Dl('completed', hash: hash, inClient: true)});
       }
     } catch (_) {
       if (mounted) setState(() => _dl = {..._dl, k: _Dl('completed', hash: hash)});
@@ -410,7 +462,7 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
         recursive: true,
         includeItemTypes: const ['Movie'],
         searchTerm: widget.title.isNotEmpty ? widget.title : rel.title,
-        fields: 'ProviderIds',
+        fields: 'ProviderIds,MediaSources',
         limit: 50,
       );
       final list = (resp['Items'] as List?)?.whereType<Map>().toList() ?? const [];
@@ -434,7 +486,29 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
         serverId: client.baseUrl,
         rawData: match.cast<String, dynamic>(),
       );
-      await GetIt.instance<PlaybackManager>().playItems([item]);
+      // Ask which version to play when there's a choice — more than one playable version, or a copy
+      // still downloading — reusing the shared chooser (same as the detail Play). One version and nothing
+      // downloading → play straight away.
+      final sources = item.mediaSources;
+      final tmdbId = widget.tmdbId > 0 ? widget.tmdbId : null;
+      String? chosenSourceId;
+      var needChooser = sources.length > 1;
+      if (!needChooser && tmdbId != null) {
+        needChooser = (await DownloadsService().getInFlightVersions(tmdbId)).isNotEmpty;
+        if (!mounted) return;
+      }
+      if (needChooser) {
+        chosenSourceId = await VersionChooser.show(
+          context,
+          playable: sources,
+          tmdbId: tmdbId,
+          selectedId: sources.isNotEmpty ? sources.first['Id']?.toString() : null,
+          title: widget.title.isNotEmpty ? widget.title : rel.title,
+        );
+        if (!mounted || chosenSourceId == null) return; // cancelled
+      }
+      await GetIt.instance<PlaybackManager>()
+          .playItems([item], mediaSourceId: chosenSourceId);
       if (mounted) Navigator.of(context).maybePop(); // close the picker, then show the player
       router.push(Destinations.videoPlayer);
     } catch (e) {
@@ -742,7 +816,8 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
         return _TorrentRow(
           cs: cs,
           rel: r,
-          dl: _dl[_keyOf(r)],
+          // Fall back to the remembered 'completed' state so a reopen paints Play/Delete immediately.
+          dl: _dl[_keyOf(r)] ?? _statusMemo[_keyOf(r)],
           loaded: _dlLoaded,
           canPlay: canPlay,
           onGrab: () => _onGrab(r),
@@ -963,8 +1038,12 @@ class _TorrentRow extends StatelessWidget {
     final status = dl?.status;
     final pct = (((dl?.progress ?? 0) * 100).round()).clamp(0, 100);
 
+    // Until status is authoritative (backend-embedded for preset/cached, else the first poll) a row with
+    // no known status shows a reserved-width placeholder — NOT Download — so it never flashes the wrong
+    // button before resolving. Matches the TV app's SelectTorrentPopup. Downloaded rows don't hit this:
+    // their status is embedded (frame 1) or remembered in _statusMemo from a prior open.
     if (!loaded && status == null) {
-      return const SizedBox.shrink(); // fixed-width cell; nothing until first status resolves
+      return const SizedBox(width: 46, height: 46);
     }
     if (status == 'downloading') {
       final frac = (pct / 100).clamp(0.0, 1.0);
@@ -988,29 +1067,42 @@ class _TorrentRow extends StatelessWidget {
     }
     if (status == 'completed') {
       // Play only once the *arr imported the file into the library (dl.imported) — only then can the
-      // player open it. Completed-in-qBit-but-not-yet-imported shows Delete alone.
+      // player open it. Delete ONLY when this release's own torrent is actually live in qBit
+      // (dl.inClient) — so a title/library match that merely makes the movie "available" can't put a
+      // Delete on a release you never downloaded. If it's neither playable nor a real torrent, drop to
+      // the Download button below so the row can still grab it.
       final showPlay = canPlay && (dl?.imported ?? false);
-      return Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (showPlay) ...[
-            ActionPillButton(
-              iconBuilder: (s, c) => DetailGlyph(DetailIconPaths.play, size: s, color: c),
-              label: 'Play',
-              onPressed: onPlay,
-            ),
-            const SizedBox(width: 8),
+      final showDelete = dl?.inClient ?? false;
+      if (showPlay || showDelete) {
+        return Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (showPlay) ...[
+              ActionPillButton(
+                iconBuilder: (s, c) => DetailGlyph(DetailIconPaths.play, size: s, color: c),
+                label: 'Play',
+                onPressed: onPlay,
+              ),
+              if (showDelete) const SizedBox(width: 8),
+            ],
+            if (showDelete)
+              ActionPillButton(
+                iconBuilder: (s, c) => DetailGlyph(DetailIconPaths.delete, size: s, color: c),
+                label: 'Delete',
+                onPressed: onDelete,
+              ),
           ],
-          ActionPillButton(
-            iconBuilder: (s, c) => DetailGlyph(DetailIconPaths.delete, size: s, color: c),
-            label: 'Delete',
-            onPressed: onDelete,
-          ),
-        ],
-      );
+        );
+      }
+      // Completed in the registry but no live torrent and not playable → treat as grabbable again.
     }
     if (status == 'sending') {
-      return _circleChild(context, _Spinner(color: ink, size: 24), null, 'Working');
+      // Just-clicked Download → loop the download arrow flowing down into its tray until the grab lands
+      // (then the row flips to the Cancel+progress pill). Replaces the old wobbly rotating spinner.
+      return _circleChild(context, _DownloadingGlyph(color: ink, size: 24), null, 'Starting…');
+    }
+    if (status == 'deleting') {
+      return _circleChild(context, _Spinner(color: ink, size: 24), null, 'Removing…');
     }
     return ActionPillButton(
       iconBuilder: (s, c) => DetailGlyph(DetailIconPaths.download, size: s, color: c),
@@ -1093,6 +1185,83 @@ class _SpinnerState extends State<_Spinner> with SingleTickerProviderStateMixin 
         child: DetailGlyph(widget.path,
             size: widget.size, color: widget.color, viewBox: widget.viewBox),
       );
+}
+
+// The "grab is being submitted" indicator: a download arrow repeatedly flowing DOWN into the tray /
+// flatline at its tip, looping until the grab lands (then the row flips to the Cancel+progress pill).
+// Replaces the old wobbly rotating-glyph spinner.
+class _DownloadingGlyph extends StatefulWidget {
+  final Color color;
+  final double size;
+  const _DownloadingGlyph({required this.color, required this.size});
+
+  @override
+  State<_DownloadingGlyph> createState() => _DownloadingGlyphState();
+}
+
+class _DownloadingGlyphState extends State<_DownloadingGlyph>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _c =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 1000))..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _c,
+        builder: (context, _) => CustomPaint(
+          size: Size.square(widget.size),
+          painter: _DownloadFlowPainter(_c.value, widget.color),
+        ),
+      );
+}
+
+class _DownloadFlowPainter extends CustomPainter {
+  final double t;
+  final Color color;
+  _DownloadFlowPainter(this.t, this.color);
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final w = s.width, h = s.height;
+    final sw = w * 0.09;
+    Paint stroke(double alpha) => Paint()
+      ..color = color.withValues(alpha: alpha.clamp(0.0, 1.0))
+      ..strokeWidth = sw
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..style = PaintingStyle.stroke;
+
+    // The tray / flatline the arrow flows into (static).
+    final lineY = h * 0.80;
+    canvas.drawLine(Offset(w * 0.28, lineY), Offset(w * 0.72, lineY), stroke(1.0));
+
+    // Arrow (shaft + downward chevron) travels down into the line, fading in at the top and out as it
+    // merges — then the controller loops, so it "flows" continuously.
+    final travel = Curves.easeIn.transform(t);
+    final headStart = h * 0.36, headEnd = lineY - h * 0.05;
+    final headY = headStart + (headEnd - headStart) * travel;
+    final shaftTop = headY - h * 0.30;
+    final double a = t < 0.14
+        ? t / 0.14
+        : (t > 0.72 ? ((1 - t) / 0.28) : 1.0);
+    final arrow = stroke(a);
+    final cx = w * 0.5;
+    canvas.drawLine(Offset(cx, shaftTop), Offset(cx, headY), arrow); // shaft
+    final hw = w * 0.16, hh = h * 0.13;
+    final head = Path()
+      ..moveTo(cx - hw, headY - hh)
+      ..lineTo(cx, headY)
+      ..lineTo(cx + hw, headY - hh);
+    canvas.drawPath(head, arrow); // chevron pointing down into the tray
+  }
+
+  @override
+  bool shouldRepaint(covariant _DownloadFlowPainter old) => old.t != t || old.color != color;
 }
 
 class _BlinkingDots extends StatefulWidget {

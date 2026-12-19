@@ -171,8 +171,19 @@ class Destinations {
   static const seerrPersonDetail = '/seerr/person/:personId';
   static const seerrCollectionDetail = '/seerr/collection/:collectionId';
   static const seerrRegional = '/seerr/regional';
+
+  // Terfin — a duplicate of the Seerr feature under its own routes.
+  static const terfinDiscover = '/terfin/discover';
+  static const terfinRequests = '/terfin/requests';
+  static const terfinBrowse = '/terfin/browse';
+  static const terfinMediaDetail = '/terfin/media/:itemId';
+  static const terfinPersonDetail = '/terfin/person/:personId';
+  static const terfinCollectionDetail = '/terfin/collection/:collectionId';
+  static const terfinRegional = '/terfin/regional';
+
   static const regionalCatalog = '/regional';
   static const qbitDownloads = '/downloads-admin';
+  static const indexersManager = '/indexers-admin';
 
   static String library(
     String libraryId, {
@@ -417,6 +428,24 @@ class Destinations {
   static String seerrCollection(String collectionId) =>
       '/seerr/collection/$collectionId';
 
+  // Terfin equivalents of the Seerr route helpers.
+  static String terfinMedia(String itemId, {String? mediaType, String? title}) {
+    final base = '/terfin/media/$itemId';
+    final params = <String, String>{};
+    if (mediaType != null && mediaType.trim().isNotEmpty) {
+      params['mediaType'] = mediaType;
+    }
+    if (title != null && title.trim().isNotEmpty) {
+      params['title'] = title;
+    }
+    if (params.isEmpty) return base;
+    return Uri(path: base, queryParameters: params).toString();
+  }
+
+  static String terfinPerson(String personId) => '/terfin/person/$personId';
+  static String terfinCollection(String collectionId) =>
+      '/terfin/collection/$collectionId';
+
   static String adminUser(String userId) => '/admin/users/$userId';
   static String adminLibrary(String libraryId) => '/admin/libraries/$libraryId';
   static String adminTask(String taskId) => '/admin/tasks/$taskId';
@@ -465,6 +494,23 @@ class Destinations {
   }) {
     return Uri(
       path: '/seerr/browse',
+      queryParameters: {
+        'filterId': filterId,
+        'filterName': filterName,
+        'mediaType': mediaType,
+        'filterType': filterType,
+      },
+    ).toString();
+  }
+
+  static String terfinBrowseWith({
+    required String filterId,
+    required String filterName,
+    required String mediaType,
+    required String filterType,
+  }) {
+    return Uri(
+      path: '/terfin/browse',
       queryParameters: {
         'filterId': filterId,
         'filterName': filterName,

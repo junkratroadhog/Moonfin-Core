@@ -1114,6 +1114,28 @@ class _LeftSidebarState extends State<LeftSidebar> with RouteAware {
                       );
                     },
                   ),
+                // Terfin — reuses the Seerr sidebar item + icon exactly; sits directly above Seerr.
+                // Opens the Terfin feature (a duplicate of Seerr under /terfin/*).
+                if (!kidsMode &&
+                    _prefs.get(UserPreferences.showSeerrButton) &&
+                    GetIt.instance<PluginSyncService>().seerrAvailable)
+                  _SidebarItem(
+                    key: const ValueKey('sidebar-terfin'),
+                    baseColor: nextMainSidebarColor(),
+                    iconBuilder: (size, color) =>
+                        SeerrIcon(size: size, color: color),
+                    label: 'Terfin',
+                    showLabel: _showLabels,
+                    onPressed: () {
+                      _onNavigate();
+                      if (_isActive(Destinations.terfinDiscover)) {
+                        _exitSidebarToContent();
+                        return;
+                      }
+                      _markNavigationAwayFromSidebar();
+                      context.navigateTopLevel(Destinations.terfinDiscover);
+                    },
+                  ),
                 if (!kidsMode &&
                     _prefs.get(UserPreferences.showSeerrButton) &&
                     GetIt.instance<PluginSyncService>().seerrAvailable)
@@ -1172,6 +1194,25 @@ class _LeftSidebarState extends State<LeftSidebar> with RouteAware {
                       }
                       _markNavigationAwayFromSidebar();
                       context.navigateTopLevel(Destinations.calendar);
+                    },
+                  ),
+                // Indexers manager — an admin sidebar item in the TV app, alongside Downloads.
+                if (!kidsMode &&
+                    GetIt.instance<PluginSyncService>().seerrAvailable)
+                  _SidebarItem(
+                    key: const ValueKey('sidebar-indexers'),
+                    baseColor: nextMainSidebarColor(),
+                    icon: Icons.dns_outlined,
+                    label: 'Indexers',
+                    showLabel: _showLabels,
+                    onPressed: () {
+                      _onNavigate();
+                      if (_isActive(Destinations.indexersManager)) {
+                        _exitSidebarToContent();
+                        return;
+                      }
+                      _markNavigationAwayFromSidebar();
+                      context.navigateTopLevel(Destinations.indexersManager);
                     },
                   ),
                 if (showLibraries && showLibrariesIndividually)

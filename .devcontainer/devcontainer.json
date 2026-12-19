@@ -1,0 +1,31 @@
+{
+  "name": "Moonfin Flutter (web dev)",
+
+  // Builds the pinned Flutter 3.47.9 image (see Dockerfile) — no prebuilt tag has that version.
+  "build": { "dockerfile": "Dockerfile" },
+
+  // Give the container a fixed, friendly name instead of a random one (e.g. "reverent_davinci"), so
+  // `docker start/stop moonfin-flutter-dev` and the Docker/Remote panels stay stable across rebuilds.
+  "runArgs": ["--name=moonfin-flutter-dev"],
+
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "Dart-Code.flutter",
+        "Dart-Code.dart-code"
+      ],
+      "settings": {
+        "dart.flutterSdkPath": "/opt/flutter"
+      }
+    }
+  },
+
+  // The port you'll run the web app on; VS Code auto-forwards it (over SSH) to your Windows browser.
+  "forwardPorts": [3000],
+  "portsAttributes": {
+    "3000": { "label": "Moonfin web (flutter run)", "onAutoForward": "notify" }
+  },
+
+  // Runs once after the container is created: trust the mounted repo + fetch Dart packages.
+  "postCreateCommand": "git config --global --add safe.directory ${containerWorkspaceFolder} && flutter pub get"
+}
