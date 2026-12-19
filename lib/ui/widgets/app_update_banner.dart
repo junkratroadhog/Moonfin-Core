@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:moonfin_design/moonfin_design.dart';
-import 'package:url_launcher/url_launcher.dart';
 
 import '../../data/services/app_update_service.dart';
 import '../../l10n/app_localizations.dart';
@@ -84,6 +83,43 @@ class _AppUpdateBannerState extends State<AppUpdateBanner>
     if (mounted) setState(() => _dismissed = true);
   }
 
+  /// One-click in-app update: download the release asset (progress dialog) and
+  /// hand it to the OS installer. Replaces the old "open the download page".
+  Future<void> _startInstall(DesktopUpdateInfo update) async {
+    final l10n = AppLocalizations.of(context);
+    final navigator = Navigator.of(context, rootNavigator: true);
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final progress = ValueNotifier<double>(0);
+    unawaited(showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        title: Text(l10n.updateAvailableVersion(update.version)),
+        content: ValueListenableBuilder<double>(
+          valueListenable: progress,
+          builder: (context, v, _) => Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              LinearProgressIndicator(value: v > 0 ? v : null),
+              const SizedBox(height: 12),
+              Text('${(v * 100).clamp(0, 100).toStringAsFixed(0)}%'),
+            ],
+          ),
+        ),
+      ),
+    ));
+    try {
+      await GetIt.instance<AppUpdateService>()
+          .installUpdate(update, onProgress: (p) => progress.value = p);
+    } catch (_) {
+      messenger?.showSnackBar(SnackBar(content: Text(l10n.updateDownloadFailed)));
+    } finally {
+      if (navigator.canPop()) navigator.pop();
+      progress.dispose();
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final update = _update;
@@ -104,15 +140,10 @@ class _AppUpdateBannerState extends State<AppUpdateBanner>
           BannerCountdownBar(duration: _autoDismissDuration, color: tint)
         else ...[
           BannerActionCapsule(
-            label: l10n.download,
+            label: l10n.update,
             tint: tint,
             onTap: () {
-              unawaited(
-                launchUrl(
-                  update.downloadUri,
-                  mode: LaunchMode.externalApplication,
-                ),
-              );
+              unawaited(_startInstall(update));
               unawaited(_dismiss());
             },
           ),

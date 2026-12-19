@@ -6,6 +6,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../preference/user_preferences.dart';
 import '../../util/app_distribution.dart';
+import 'update/update_installer.dart';
 
 enum DesktopUpdateCheckStatus {
   updateAvailable,
@@ -47,7 +48,9 @@ class AppUpdateService {
   AppUpdateService(this._store, this._userPreferences);
 
   static const _latestReleaseHost = 'api.github.com';
-  static const _latestReleasePath = '/repos/Moonfin-Client/Moonfin-Core/releases/latest';
+  // Our fork's distribution repo (terfin) — NOT upstream Moonfin-Client. Builds publish here as Releases.
+  static const _latestReleasePath = '/repos/junkratroadhog/terfin/releases/latest';
+  static const _releasesPageUrl = 'https://github.com/junkratroadhog/terfin/releases/latest';
   static const _checkCooldown = Duration(hours: 24);
 
   static const _lastCheckMsKey = 'app_update_last_check_ms';
@@ -95,6 +98,21 @@ class AppUpdateService {
       respectNotificationPreference: false,
       suppressIfAlreadyNotified: false,
     );
+  }
+
+  /// Download the release asset and hand it to the OS installer — one-click
+  /// in-app update (Windows: runs the installer; Android: fires the system
+  /// install intent). The asset comes from our own HTTPS release, so transport
+  /// integrity is covered; [onProgress] reports 0..1 download progress.
+  Future<void> installUpdate(
+    DesktopUpdateInfo update, {
+    void Function(double progress)? onProgress,
+  }) {
+    final url = update.downloadUri.toString();
+    final fileName = update.downloadUri.pathSegments.isNotEmpty
+        ? update.downloadUri.pathSegments.last
+        : 'Moonfin_update_${update.version}';
+    return downloadAndInstall(url: url, fileName: fileName, onProgress: onProgress);
   }
 
   Future<DesktopUpdateCheckResult> _checkForUpdate({
@@ -227,8 +245,7 @@ class AppUpdateService {
         return null;
       }
 
-      final htmlUrl = decoded['html_url']?.toString() ??
-          'https://github.com/Moonfin-Client/Moonfin-Core/releases/latest';
+      final htmlUrl = decoded['html_url']?.toString() ?? _releasesPageUrl;
 
       final assetsJson = decoded['assets'];
       final assets = <_ReleaseAsset>[];

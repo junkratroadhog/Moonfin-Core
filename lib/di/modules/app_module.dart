@@ -28,7 +28,6 @@ import '../../data/repositories/search_repository.dart';
 import '../../data/repositories/item_mutation_repository.dart';
 import '../../util/game_library.dart';
 import '../../data/services/background_service.dart';
-import '../../data/services/update/terfin_update_service.dart';
 import '../../data/services/update/web_update_service.dart';
 import '../../data/services/access_schedule_service.dart';
 import '../../data/services/app_update_service.dart';
@@ -174,9 +173,6 @@ void registerAppModule() {
   // Web-only self-updater: polls the deploy-stamped version.json and pops a
   // reload prompt when a newer coreweb build is published. Inert off web.
   _getIt.registerLazySingleton(() => WebUpdateService());
-  // Native (Windows/Android) self-updater: checks the terfin build server's
-  // updates.json and downloads+installs a newer artifact. Inert on web/stores.
-  _getIt.registerLazySingleton(() => TerfinUpdateService());
   _getIt.registerLazySingleton(
     () => ScreensaverController(
       _getIt<UserPreferences>(),
