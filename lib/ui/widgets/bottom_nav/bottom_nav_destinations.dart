@@ -1,11 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../../l10n/app_localizations.dart';
 import '../../../preference/bottom_nav_tabs.dart';
 import '../../../preference/preference_constants.dart';
-import '../../../preference/seerr_preferences.dart';
 import '../../navigation/destinations.dart';
 import '../../navigation/home_refresh_bus.dart';
 import '../../screens/downloads/downloads_panel.dart';
@@ -25,9 +23,8 @@ String bottomNavTabLabel(AppLocalizations l10n, BottomNavTab tab) =>
       BottomNavTab.favorites => l10n.favorites,
       BottomNavTab.genres => l10n.genres,
       BottomNavTab.liveTv => l10n.liveTv,
-      BottomNavTab.discover => GetIt.instance.isRegistered<SeerrPreferences>()
-          ? GetIt.instance<SeerrPreferences>().labelOrDefault(l10n.seerr)
-          : seerrBrand(l10n.seerr),
+      // Mobile's Discover tab opens Terfin (the Seerr duplicate), not Seerr.
+      BottomNavTab.discover => 'Terfin',
       BottomNavTab.calendar => l10n.calendar,
     };
 
@@ -154,7 +151,7 @@ void openBottomNavTab(BuildContext context, BottomNavTab tab) {
     BottomNavTab.favorites => Destinations.allFavorites,
     BottomNavTab.genres => Destinations.allGenres,
     BottomNavTab.liveTv => Destinations.liveTvGuide,
-    BottomNavTab.discover => Destinations.seerrDiscover,
+    BottomNavTab.discover => Destinations.terfinDiscover,
     BottomNavTab.calendar => Destinations.calendar,
     BottomNavTab.libraries => null,
   };
