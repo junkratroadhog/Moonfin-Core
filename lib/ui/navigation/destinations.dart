@@ -184,6 +184,7 @@ class Destinations {
   static const regionalCatalog = '/regional';
   static const qbitDownloads = '/downloads-admin';
   static const indexersManager = '/indexers-admin';
+  static const storageManager = '/storage-admin';
 
   static String library(
     String libraryId, {

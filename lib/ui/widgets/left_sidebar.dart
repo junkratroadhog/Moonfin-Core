@@ -1177,6 +1177,26 @@ class _LeftSidebarState extends State<LeftSidebar> with RouteAware {
                       context.navigateTopLevel(Destinations.qbitDownloads);
                     },
                   ),
+                // Storage Manager — admin sidebar item in the TV app, directly below Downloads. Lets an
+                // admin/downloader attach, mount and manage where media lives (local/NAS/cloud).
+                if (!kidsMode &&
+                    GetIt.instance<PluginSyncService>().seerrAvailable)
+                  _SidebarItem(
+                    key: const ValueKey('sidebar-storage'),
+                    baseColor: nextMainSidebarColor(),
+                    icon: Icons.storage_rounded,
+                    label: 'Storage',
+                    showLabel: _showLabels,
+                    onPressed: () {
+                      _onNavigate();
+                      if (_isActive(Destinations.storageManager)) {
+                        _exitSidebarToContent();
+                        return;
+                      }
+                      _markNavigationAwayFromSidebar();
+                      context.navigateTopLevel(Destinations.storageManager);
+                    },
+                  ),
                 if (!kidsMode &&
                     _prefs.get(UserPreferences.showCalendarButton) &&
                     GetIt.instance<PluginSyncService>().calendarAvailable)

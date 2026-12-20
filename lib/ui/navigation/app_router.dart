@@ -67,6 +67,7 @@ import '../screens/regional/seerr_regional_screen.dart';
 import '../screens/regional/terfin_regional_screen.dart';
 import '../screens/admin/downloads/qbit_downloads_screen.dart';
 import '../screens/admin/indexers/indexers_screen.dart';
+import '../screens/storage/storage_manager_screen.dart';
 import '../screens/livetv/live_tv_channel_player_loader.dart';
 import '../screens/livetv/live_tv_guide_screen.dart';
 import '../screens/livetv/live_tv_player_screen.dart';
@@ -769,6 +770,10 @@ final appRouter = GoRouter(
     GoRoute(
       path: Destinations.indexersManager,
       builder: (context, state) => const IndexersManagerScreen(),
+    ),
+    GoRoute(
+      path: Destinations.storageManager,
+      builder: (context, state) => const StorageManagerScreen(),
     ),
     GoRoute(
       path: Destinations.seerrDiscover,
