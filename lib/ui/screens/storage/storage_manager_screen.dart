@@ -10,8 +10,12 @@ import '../../widgets/navigation_layout.dart';
 
 // Storage Manager — Flutter port of the TV app's views/Storage/Storage.js. Lists the app's own volume
 // plus every attached device (local/NAS/cloud) with live capacity + mount state, read from the scraper's
-// /picker/api/storages (which merges the mounter sidecar's actual mount state). Phase 2 = read-only view;
-// attach/mount/role actions arrive in later phases. Every control is the app's ActionPillButton.
+// /picker/api/storages (which merges the mounter sidecar's actual mount state).
+//
+// Phase 2: read-only view.  Phase 3 (this): attach / test / edit / detach — the add form is built
+// dynamically from /storages/schema so new server-side storage types need no client change, and every
+// attach/edit is rclone-tested by the server before it persists. Mount + role actions arrive next phase.
+// Every control is the app's ActionPillButton; inputs/chips mirror indexers_screen.dart.
 
 const _red = Color(0xFFFF8F8F);
 
@@ -36,13 +40,41 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
   final StorageService _service = StorageService();
 
   StorageList? _data;
+  StorageSchema? _schema;
   String? _error;
   bool _loading = true;
+
+  // Add / edit form.
+  bool _formOpen = false;
+  String? _editingId; // null ⇒ attaching a new device
+  final _fName = TextEditingController();
+  String _fType = '';
+  String _fRole = 'archive';
+  final _fPath = TextEditingController();
+  final Map<String, TextEditingController> _fParams = {}; // field key → controller
+  bool _fBusy = false;
+  String? _fErr;
+
+  // Per-row transient state.
+  String? _rowBusy; // device id currently testing/detaching
+  String? _confirmDetach; // device id awaiting detach confirm
+  final Map<String, String> _rowInfo = {}; // id → last test result / error
+  final Map<String, bool> _rowInfoErr = {}; // id → whether _rowInfo is an error
 
   @override
   void initState() {
     super.initState();
     _reload();
+  }
+
+  @override
+  void dispose() {
+    _fName.dispose();
+    _fPath.dispose();
+    for (final c in _fParams.values) {
+      c.dispose();
+    }
+    super.dispose();
   }
 
   Future<void> _reload() async {
@@ -51,23 +83,186 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
       _error = null;
     });
     try {
-      final data = await _service.list();
+      final results = await Future.wait([_service.list(), _service.schema()]);
       if (!mounted) return;
       setState(() {
-        _data = data;
+        _data = results[0] as StorageList;
+        _schema = results[1] as StorageSchema;
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
       setState(() {
-        _error = e.toString().replaceFirst('Exception: ', '');
+        _error = _msg(e);
         _loading = false;
       });
     }
   }
 
+  String _msg(Object e) => e.toString().replaceFirst('Exception: ', '');
   String _fmt(int? bytes) => bytes == null ? '—' : formatBytes(bytes);
 
+  // Humanise a field key for its label, e.g. 'access_key_id' → 'Access key id'.
+  String _label(String key) {
+    if (key.isEmpty) return key;
+    final s = key.replaceAll('_', ' ');
+    return s[0].toUpperCase() + s.substring(1);
+  }
+
+  StorageTypeSpec? get _spec => _schema?.types[_fType];
+
+  // ── Form lifecycle ──────────────────────────────────────────────────────────
+  void _rebuildParams(String type, {Map<String, dynamic>? prefill}) {
+    for (final c in _fParams.values) {
+      c.dispose();
+    }
+    _fParams.clear();
+    final spec = _schema?.types[type];
+    if (spec == null) return;
+    for (final f in spec.fields) {
+      // Never prefill a secret — the server only ever returns it masked ('••••'); leaving it blank on
+      // edit keeps the stored one (PUT merges only non-empty values).
+      final seed = (prefill != null && !f.secret) ? (prefill[f.key]?.toString() ?? '') : '';
+      _fParams[f.key] = TextEditingController(text: seed);
+    }
+  }
+
+  void _openAdd() {
+    final types = _schema?.types.keys.toList() ?? const [];
+    setState(() {
+      _editingId = null;
+      _fErr = null;
+      _fName.clear();
+      _fType = types.isNotEmpty ? types.first : '';
+      _fRole = (_schema?.roles.isNotEmpty ?? false) ? _schema!.roles.first : 'archive';
+      _fPath.clear();
+      _rebuildParams(_fType);
+      _formOpen = true;
+    });
+  }
+
+  void _openEdit(StorageDevice d) {
+    setState(() {
+      _editingId = d.id;
+      _fErr = null;
+      _fName.text = d.name;
+      _fType = d.type;
+      _fRole = d.role.isNotEmpty ? d.role : 'archive';
+      _fPath.text = d.path;
+      _rebuildParams(d.type, prefill: d.options);
+      _formOpen = true;
+    });
+  }
+
+  void _closeForm() => setState(() {
+        _formOpen = false;
+        _editingId = null;
+        _fErr = null;
+      });
+
+  bool get _canSubmit {
+    if (_fBusy || _fName.text.trim().isEmpty || _fType.isEmpty) return false;
+    final spec = _spec;
+    if (spec == null) return false;
+    // On ADD, required fields + a required path must be present. On EDIT, blanks keep existing values,
+    // so we don't block (the server re-tests and reports any real problem).
+    if (_editingId == null) {
+      for (final f in spec.fields) {
+        if (f.required && (_fParams[f.key]?.text.trim().isEmpty ?? true)) return false;
+      }
+      if (spec.pathRequired && _fPath.text.trim().isEmpty) return false;
+    }
+    return true;
+  }
+
+  Future<void> _submitForm() async {
+    final params = <String, dynamic>{};
+    for (final e in _fParams.entries) {
+      final v = e.value.text.trim();
+      if (v.isNotEmpty) params[e.key] = v; // omit blanks → create validates, edit keeps existing
+    }
+    setState(() {
+      _fBusy = true;
+      _fErr = null;
+    });
+    try {
+      if (_editingId == null) {
+        final t = await _service.create(
+          name: _fName.text.trim(),
+          type: _fType,
+          role: _fRole,
+          path: _fPath.text.trim(),
+          params: params,
+        );
+        if (!t.ok) throw Exception(t.error ?? 'Could not reach the storage');
+      } else {
+        await _service.update(
+          _editingId!,
+          name: _fName.text.trim(),
+          role: _fRole,
+          path: _fPath.text.trim(),
+          params: params.isEmpty ? null : params,
+        );
+      }
+      if (!mounted) return;
+      _closeForm();
+      await _reload();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _fErr = _msg(e);
+        _fBusy = false;
+      });
+      return;
+    }
+    if (mounted) setState(() => _fBusy = false);
+  }
+
+  // ── Row actions ──────────────────────────────────────────────────────────────
+  Future<void> _test(String id) async {
+    setState(() {
+      _rowBusy = id;
+      _rowInfo.remove(id);
+    });
+    try {
+      final t = await _service.test(id);
+      if (!mounted) return;
+      setState(() {
+        _rowInfo[id] = t.ok ? 'Reachable' : (t.error ?? 'Unreachable');
+        _rowInfoErr[id] = !t.ok;
+        _rowBusy = null;
+      });
+      await _reload(); // picks up refreshed capacity/status
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _rowInfo[id] = _msg(e);
+        _rowInfoErr[id] = true;
+        _rowBusy = null;
+      });
+    }
+  }
+
+  Future<void> _detach(String id) async {
+    setState(() {
+      _rowBusy = id;
+      _confirmDetach = null;
+    });
+    try {
+      await _service.remove(id);
+      if (!mounted) return;
+      await _reload();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _rowInfo[id] = _msg(e);
+        _rowInfoErr[id] = true;
+        _rowBusy = null;
+      });
+    }
+  }
+
+  // ── Build ──────────────────────────────────────────────────────────────────
   @override
   Widget build(BuildContext context) {
     final data = _data;
@@ -95,6 +290,10 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
                       Text(_error!, style: const TextStyle(color: _red, fontSize: 13)),
                     ],
                     const SizedBox(height: 22),
+                    if (_formOpen) ...[
+                      _formCard(),
+                      const SizedBox(height: 22),
+                    ],
                     if (_loading && data == null)
                       const Padding(
                         padding: EdgeInsets.only(top: 60),
@@ -127,23 +326,18 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
   }
 
   Widget _header() {
+    final canAttach = _schema != null && !_formOpen;
     return Row(
       children: [
-        ActionPillButton(
-          icon: Icons.arrow_back,
-          label: 'Back',
-          onPressed: () => Navigator.of(context).maybePop(),
-        ),
+        _actionBtn(Icons.arrow_back, 'Back', onTap: () => Navigator.of(context).maybePop()),
         const SizedBox(width: 12),
         const Expanded(
           child: Text('Storage Manager',
               style: TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Colors.white)),
         ),
-        ActionPillButton(
-          icon: Icons.refresh,
-          label: 'Refresh',
-          onPressed: _loading ? () {} : _reload,
-        ),
+        _actionBtn(Icons.refresh, 'Refresh', enabled: !_loading, onTap: _reload),
+        const SizedBox(width: 8),
+        _actionBtn(Icons.add, 'Attach', enabled: canAttach, onTap: _openAdd),
       ],
     );
   }
@@ -155,40 +349,134 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
                 fontSize: 13, fontWeight: FontWeight.w700, letterSpacing: 0.4, color: Colors.white60)),
       );
 
-  // ── Aggregate (total capacity across every visible device) ──
-  Widget _aggregateCard(StorageAggregate agg) {
+  // ── Add / edit form ──
+  Widget _formCard() {
+    final spec = _spec;
+    final editing = _editingId != null;
+    final types = _schema?.types.keys.toList() ?? const [];
+    final roles = _schema?.roles ?? const ['archive', 'library', 'download'];
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
+          _sectionTitle(editing ? 'Edit storage' : 'Attach storage'),
+          _field('Name', _fName, 'e.g. My NAS', required: true),
+
+          // Type — fixed when editing (changing a backend type isn't a thing; detach + re-add instead).
+          Text('Type', style: _labelStyle()),
+          const SizedBox(height: 6),
+          if (editing)
+            Text(_typeLabels[_fType] ?? _fType,
+                style: const TextStyle(fontSize: 14, color: Colors.white))
+          else
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final t in types)
+                  _selectChip(_typeLabels[t] ?? t, _fType == t, () {
+                    setState(() {
+                      _fType = t;
+                      _rebuildParams(t);
+                      _fErr = null;
+                    });
+                  }),
+              ],
+            ),
+          const SizedBox(height: 14),
+
+          // Role.
+          Text('Role', style: _labelStyle()),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
             children: [
-              const Icon(Icons.pie_chart_outline_rounded, size: 18, color: Colors.white70),
-              const SizedBox(width: 8),
-              const Text('Total capacity',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white)),
-              const Spacer(),
-              Text('${_fmt(agg.used)} of ${_fmt(agg.total)}',
-                  style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.75))),
+              for (final r in roles)
+                _selectChip(_roleLabels[r] ?? r, _fRole == r, () => setState(() => _fRole = r)),
             ],
           ),
+          const SizedBox(height: 14),
+
+          // Per-type credential fields (data-driven from the schema).
+          if (spec != null)
+            for (final f in spec.fields)
+              _field(
+                _label(f.key),
+                _fParams[f.key]!,
+                editing && f.secret ? 'leave blank to keep current' : f.hint,
+                required: f.required && !editing,
+                obscure: f.secret,
+              ),
+
+          // Path (shown when the type uses one).
+          if (spec != null && (spec.pathRequired || spec.pathExample.isNotEmpty))
+            _field('Path', _fPath, spec.pathExample, required: spec.pathRequired && !editing),
+
+          if (_fErr != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2, bottom: 4),
+              child: Text(_fErr!, style: const TextStyle(color: _red, fontSize: 12.5)),
+            ),
           const SizedBox(height: 10),
-          _capacityBar(agg.usedPercent),
-          const SizedBox(height: 6),
-          Text('${_fmt(agg.free)} free',
-              style: const TextStyle(fontSize: 12, color: Colors.white38)),
+          Row(
+            children: [
+              _actionBtn(Icons.close, 'Cancel', enabled: !_fBusy, onTap: _closeForm),
+              const SizedBox(width: 8),
+              _actionBtn(
+                editing ? Icons.save_outlined : Icons.add,
+                _fBusy ? (editing ? 'Saving…' : 'Testing…') : (editing ? 'Save' : 'Attach'),
+                enabled: _canSubmit,
+                onTap: _submitForm,
+              ),
+            ],
+          ),
+          if (!_fBusy)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Text(
+                editing
+                    ? 'Saving re-checks the connection.'
+                    : 'Attaching verifies the connection before it is saved.',
+                style: const TextStyle(fontSize: 11.5, color: Colors.white30),
+              ),
+            ),
         ],
       ),
     );
   }
 
+  // ── Aggregate ──
+  Widget _aggregateCard(StorageAggregate agg) => _card(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.pie_chart_outline_rounded, size: 18, color: Colors.white70),
+                const SizedBox(width: 8),
+                const Text('Total capacity',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w600, color: Colors.white)),
+                const Spacer(),
+                Text('${_fmt(agg.used)} of ${_fmt(agg.total)}',
+                    style: TextStyle(fontSize: 13, color: Colors.white.withValues(alpha: 0.75))),
+              ],
+            ),
+            const SizedBox(height: 10),
+            _capacityBar(agg.usedPercent),
+            const SizedBox(height: 6),
+            Text('${_fmt(agg.free)} free', style: const TextStyle(fontSize: 12, color: Colors.white38)),
+          ],
+        ),
+      );
+
   // ── One device ──
   Widget _deviceCard(StorageDevice d) {
-    final roles = d.roles.isNotEmpty ? d.roles : [d.role];
-    final roleText = roles
-        .where((r) => r.isNotEmpty)
-        .map((r) => _roleLabels[r] ?? r)
-        .join(' · ');
+    final roles = (d.roles.isNotEmpty ? d.roles : [d.role]).where((r) => r.isNotEmpty);
+    final roleText = roles.map((r) => _roleLabels[r] ?? r).join(' · ');
+    final info = _rowInfo[d.id];
+    final infoErr = _rowInfoErr[d.id] ?? false;
+    final busy = _rowBusy == d.id;
     return _card(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -227,8 +515,7 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
               Text('${_fmt(d.used)} of ${_fmt(d.total)}',
                   style: const TextStyle(fontSize: 12, color: Colors.white60)),
               const Spacer(),
-              Text('${_fmt(d.free)} free',
-                  style: const TextStyle(fontSize: 12, color: Colors.white38)),
+              Text('${_fmt(d.free)} free', style: const TextStyle(fontSize: 12, color: Colors.white38)),
             ],
           ),
           if (!d.isLocalMain && d.path.isNotEmpty) ...[
@@ -238,12 +525,53 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(fontSize: 11.5, color: Colors.white30)),
           ],
+          if (info != null) ...[
+            const SizedBox(height: 8),
+            Text(info,
+                style: TextStyle(
+                    fontSize: 12,
+                    color: infoErr ? _red : AppColorScheme.statusAvailable)),
+          ],
+          // Actions — only for attached devices (local-main is app infrastructure).
+          if (!d.isLocalMain) ...[
+            const SizedBox(height: 12),
+            if (_confirmDetach == d.id)
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text('Detach this device? Your data on it is kept.',
+                        style: TextStyle(fontSize: 12.5, color: Colors.white54)),
+                  ),
+                  _actionBtn(Icons.close, 'Cancel',
+                      enabled: !busy, onTap: () => setState(() => _confirmDetach = null)),
+                  const SizedBox(width: 8),
+                  _actionBtn(Icons.link_off, busy ? 'Detaching…' : 'Yes, detach',
+                      enabled: !busy, onTap: () => _detach(d.id)),
+                ],
+              )
+            else
+              Row(
+                children: [
+                  _actionBtn(Icons.wifi_tethering, busy ? 'Testing…' : 'Test',
+                      enabled: !busy, onTap: () => _test(d.id)),
+                  const SizedBox(width: 8),
+                  _actionBtn(Icons.edit_outlined, 'Edit',
+                      enabled: !busy && !_formOpen, onTap: () => _openEdit(d)),
+                  const SizedBox(width: 8),
+                  _actionBtn(Icons.link_off, 'Detach',
+                      enabled: !busy, onTap: () => setState(() => _confirmDetach = d.id)),
+                ],
+              ),
+          ],
         ],
       ),
     );
   }
 
   // ── Shared bits ──
+  TextStyle _labelStyle() => const TextStyle(
+      fontSize: 12.5, fontWeight: FontWeight.w600, color: Colors.white60);
+
   Widget _card({required Widget child}) => Container(
         padding: const EdgeInsets.all(16),
         decoration: BoxDecoration(
@@ -254,8 +582,85 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
         child: child,
       );
 
+  Widget _actionBtn(IconData icon, String label,
+      {bool enabled = true, required VoidCallback onTap}) {
+    final btn = ActionPillButton(
+      icon: icon,
+      label: label,
+      height: 42,
+      onPressed: enabled ? onTap : () {},
+    );
+    if (enabled) return btn;
+    return Opacity(opacity: 0.45, child: IgnorePointer(child: btn));
+  }
+
+  Widget _selectChip(String label, bool active, VoidCallback onTap) {
+    final cs = Theme.of(context).colorScheme;
+    return Material(
+      color: active ? cs.primary : Colors.white.withValues(alpha: 0.08),
+      shape: StadiumBorder(
+          side: BorderSide(
+              color: active ? Colors.transparent : Colors.white.withValues(alpha: 0.12))),
+      child: InkWell(
+        onTap: onTap,
+        customBorder: const StadiumBorder(),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 7),
+          child: Text(label,
+              style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: active ? Colors.white : Colors.white.withValues(alpha: 0.9))),
+        ),
+      ),
+    );
+  }
+
+  Widget _field(String label, TextEditingController c, String hint,
+      {bool required = false, bool obscure = false}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          RichText(
+            text: TextSpan(
+              style: _labelStyle(),
+              children: [
+                TextSpan(text: label),
+                if (required) const TextSpan(text: ' *', style: TextStyle(color: _red)),
+              ],
+            ),
+          ),
+          const SizedBox(height: 6),
+          TextField(
+            controller: c,
+            obscureText: obscure,
+            onChanged: (_) => setState(() {}), // live-enable the submit button
+            style: const TextStyle(color: Colors.white, fontSize: 14),
+            decoration: InputDecoration(
+              hintText: hint,
+              hintStyle: const TextStyle(color: Colors.white24, fontSize: 13),
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              filled: true,
+              fillColor: Colors.white.withValues(alpha: 0.04),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.12)),
+              ),
+              focusedBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(10),
+                borderSide: BorderSide(color: Theme.of(context).colorScheme.primary, width: 1.5),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   /// Usage bar with the TV app's colour tiers: ok < 75% < mid < 90% < high.
-  /// Null percent ⇒ unknown (faint track), never a faked 0%.
   Widget _capacityBar(int? percent) {
     final track = Colors.white.withValues(alpha: 0.10);
     if (percent == null) {
@@ -277,15 +682,13 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Expanded(flex: percent, child: ColoredBox(color: color)),
-            if (percent < 100)
-              Expanded(flex: 100 - percent, child: ColoredBox(color: track)),
+            if (percent < 100) Expanded(flex: 100 - percent, child: ColoredBox(color: track)),
           ],
         ),
       ),
     );
   }
 
-  /// Mount status pill — mirrors the TV app: mounted / mounting… / mount error.
   Widget _mountPill(StorageDevice d) {
     switch (d.mountState) {
       case 'mounted':
