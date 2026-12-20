@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
@@ -65,6 +67,11 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
   final Map<String, String> _rowInfo = {}; // id → last test result / error
   final Map<String, bool> _rowInfoErr = {}; // id → whether _rowInfo is an error
 
+  // Bounded mount-reconcile watch: after a mount/unmount, refetch every few seconds ONLY while a device
+  // is still transitioning (the mounter sidecar reconciles async), then stop. No idle/background poll.
+  Timer? _mountPoll;
+  int _mountPollTicks = 0;
+
   @override
   void initState() {
     super.initState();
@@ -78,7 +85,59 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
     for (final c in _fParams.values) {
       c.dispose();
     }
+    _mountPoll?.cancel();
     super.dispose();
+  }
+
+  // True while any attached device's actual mount state hasn't caught up to the desired state.
+  bool _anyTransitioning(StorageList data) => data.devices.any((d) =>
+      !d.isLocalMain &&
+      ((d.mountDesired && !d.mounted && (d.mountError == null || d.mountError!.isEmpty)) ||
+          (!d.mountDesired && d.mounted)));
+
+  void _startMountWatch() {
+    _mountPoll?.cancel();
+    _mountPollTicks = 0;
+    _mountPoll = Timer.periodic(const Duration(seconds: 3), (t) async {
+      _mountPollTicks++;
+      try {
+        final data = await _service.list();
+        if (!mounted) {
+          t.cancel();
+          return;
+        }
+        setState(() => _data = data);
+        if (!_anyTransitioning(data) || _mountPollTicks >= 12) t.cancel();
+      } catch (_) {
+        t.cancel();
+      }
+    });
+  }
+
+  Future<void> _toggleMount(StorageDevice d) async {
+    final desired = !d.mountDesired;
+    setState(() {
+      _rowBusy = d.id;
+      _rowInfo.remove(d.id);
+    });
+    try {
+      if (desired) {
+        await _service.mount(d.id);
+      } else {
+        await _service.unmount(d.id);
+      }
+      if (!mounted) return;
+      await _reload(); // immediate flip to "mounting…/unmounting"
+      _startMountWatch(); // then bounded refetch until the sidecar settles it
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _rowInfo[d.id] = _msg(e);
+        _rowInfoErr[d.id] = true;
+      });
+    } finally {
+      if (mounted) setState(() => _rowBusy = null);
+    }
   }
 
   Future<void> _reload() async {
@@ -645,14 +704,18 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
                 ],
               )
             else
-              Row(
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
                 children: [
+                  _actionBtn(
+                      d.mountDesired ? Icons.pause_circle_outline : Icons.play_circle_outline,
+                      busy ? 'Working…' : (d.mountDesired ? 'Unmount' : 'Mount'),
+                      enabled: !busy, onTap: () => _toggleMount(d)),
                   _actionBtn(Icons.wifi_tethering, busy ? 'Testing…' : 'Test',
                       enabled: !busy, onTap: () => _test(d.id)),
-                  const SizedBox(width: 8),
                   _actionBtn(Icons.edit_outlined, 'Edit',
                       enabled: !busy && !_formOpen, onTap: () => _openEdit(d)),
-                  const SizedBox(width: 8),
                   _actionBtn(Icons.link_off, 'Detach',
                       enabled: !busy, onTap: () => setState(() => _confirmDetach = d.id)),
                 ],
