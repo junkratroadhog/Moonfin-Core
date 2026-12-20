@@ -18,6 +18,10 @@ class ActionPillButton extends StatefulWidget {
   final VoidCallback onPressed;
   final double height;
 
+  /// Keep the label permanently visible (pill never collapses to the bare icon). Hover/focus still
+  /// highlights the colours. Use for a primary call-to-action where the icon alone isn't self-evident.
+  final bool alwaysExpanded;
+
   const ActionPillButton({
     super.key,
     this.icon,
@@ -25,6 +29,7 @@ class ActionPillButton extends StatefulWidget {
     required this.label,
     required this.onPressed,
     this.height = 46,
+    this.alwaysExpanded = false,
   });
 
   @override
@@ -44,7 +49,7 @@ class _ActionPillButtonState extends State<ActionPillButton> {
       GetIt.instance<UserPreferences>().get(UserPreferences.focusColor).colorValue,
     );
     final height = widget.height;
-    final isExpanded = showHighlight;
+    final isExpanded = showHighlight || widget.alwaysExpanded;
 
     final containerColor = showHighlight
         ? AppColorScheme.buttonFocused

@@ -54,6 +54,10 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
   final Map<String, TextEditingController> _fParams = {}; // field key → controller
   bool _fBusy = false;
   String? _fErr;
+  // Pre-attach Verify (dry-run connectivity check of the current form values).
+  bool _fVerifyBusy = false;
+  String? _fVerifyMsg;
+  bool _fVerifyOk = false;
 
   // Per-row transient state.
   String? _rowBusy; // device id currently testing/detaching
@@ -127,11 +131,17 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
     }
   }
 
+  void _resetVerify() {
+    _fVerifyMsg = null;
+    _fVerifyOk = false;
+  }
+
   void _openAdd() {
     final types = _schema?.types.keys.toList() ?? const [];
     setState(() {
       _editingId = null;
       _fErr = null;
+      _resetVerify();
       _fName.clear();
       _fType = types.isNotEmpty ? types.first : '';
       _fRole = (_schema?.roles.isNotEmpty ?? false) ? _schema!.roles.first : 'archive';
@@ -145,6 +155,7 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
     setState(() {
       _editingId = d.id;
       _fErr = null;
+      _resetVerify();
       _fName.text = d.name;
       _fType = d.type;
       _fRole = d.role.isNotEmpty ? d.role : 'archive';
@@ -173,6 +184,47 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
       if (spec.pathRequired && _fPath.text.trim().isEmpty) return false;
     }
     return true;
+  }
+
+  bool get _canVerify {
+    if (_fVerifyBusy || _fType.isEmpty) return false;
+    final spec = _spec;
+    if (spec == null) return false;
+    for (final f in spec.fields) {
+      if (f.required && (_fParams[f.key]?.text.trim().isEmpty ?? true)) return false;
+    }
+    if (spec.pathRequired && _fPath.text.trim().isEmpty) return false;
+    return true;
+  }
+
+  Future<void> _verify() async {
+    final params = <String, dynamic>{};
+    for (final e in _fParams.entries) {
+      final v = e.value.text.trim();
+      if (v.isNotEmpty) params[e.key] = v;
+    }
+    setState(() {
+      _fVerifyBusy = true;
+      _resetVerify();
+    });
+    try {
+      final t = await _service.verify(type: _fType, path: _fPath.text.trim(), params: params);
+      if (!mounted) return;
+      setState(() {
+        _fVerifyOk = t.ok;
+        _fVerifyMsg = t.ok
+            ? 'Reachable${t.free != null ? ' — ${formatBytes(t.free!)} free' : ''}'
+            : (t.error ?? 'Unreachable');
+        _fVerifyBusy = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _fVerifyOk = false;
+        _fVerifyMsg = _msg(e);
+        _fVerifyBusy = false;
+      });
+    }
   }
 
   Future<void> _submitForm() async {
@@ -337,7 +389,8 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
         ),
         _actionBtn(Icons.refresh, 'Refresh', enabled: !_loading, onTap: _reload),
         const SizedBox(width: 8),
-        _actionBtn(Icons.add, 'Attach', enabled: canAttach, onTap: _openAdd),
+        _actionBtn(Icons.add, 'Attach',
+            enabled: canAttach, alwaysExpanded: true, onTap: _openAdd),
       ],
     );
   }
@@ -359,7 +412,25 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _sectionTitle(editing ? 'Edit storage' : 'Attach storage'),
+          // Title left, close (X) top-right — the standard dialog-box layout.
+          Row(
+            children: [
+              Expanded(
+                child: Text(editing ? 'Edit storage' : 'Attach storage',
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.w700, color: Colors.white)),
+              ),
+              IconButton(
+                onPressed: _fBusy ? null : _closeForm,
+                icon: const Icon(Icons.close, size: 20),
+                color: Colors.white70,
+                splashRadius: 20,
+                tooltip: 'Close',
+                visualDensity: VisualDensity.compact,
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
           _field('Name', _fName, 'e.g. My NAS', required: true),
 
           // Type — fixed when editing (changing a backend type isn't a thing; detach + re-add instead).
@@ -379,6 +450,7 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
                       _fType = t;
                       _rebuildParams(t);
                       _fErr = null;
+                      _resetVerify();
                     });
                   }),
               ],
@@ -418,11 +490,34 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
               padding: const EdgeInsets.only(top: 2, bottom: 4),
               child: Text(_fErr!, style: const TextStyle(color: _red, fontSize: 12.5)),
             ),
+          // Verify result (dry-run connectivity check).
+          if (_fVerifyMsg != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 2, bottom: 4),
+              child: Row(
+                children: [
+                  Icon(_fVerifyOk ? Icons.check_circle_outline : Icons.error_outline,
+                      size: 15, color: _fVerifyOk ? AppColorScheme.statusAvailable : _red),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(_fVerifyMsg!,
+                        style: TextStyle(
+                            fontSize: 12.5,
+                            color: _fVerifyOk ? AppColorScheme.statusAvailable : _red)),
+                  ),
+                ],
+              ),
+            ),
           const SizedBox(height: 10),
           Row(
             children: [
-              _actionBtn(Icons.close, 'Cancel', enabled: !_fBusy, onTap: _closeForm),
-              const SizedBox(width: 8),
+              // Verify — a dry-run check before committing. Add-mode only: an edit keeps existing
+              // secrets server-side, which a fresh dry-run can't see, so Save (which re-tests) is used.
+              if (!editing) ...[
+                _actionBtn(Icons.network_check, _fVerifyBusy ? 'Verifying…' : 'Verify',
+                    enabled: _canVerify, onTap: _verify),
+                const SizedBox(width: 8),
+              ],
               _actionBtn(
                 editing ? Icons.save_outlined : Icons.add,
                 _fBusy ? (editing ? 'Saving…' : 'Testing…') : (editing ? 'Save' : 'Attach'),
@@ -437,7 +532,7 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
               child: Text(
                 editing
                     ? 'Saving re-checks the connection.'
-                    : 'Attaching verifies the connection before it is saved.',
+                    : 'Verify checks the connection; Attach verifies then saves.',
                 style: const TextStyle(fontSize: 11.5, color: Colors.white30),
               ),
             ),
@@ -583,11 +678,12 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
       );
 
   Widget _actionBtn(IconData icon, String label,
-      {bool enabled = true, required VoidCallback onTap}) {
+      {bool enabled = true, bool alwaysExpanded = false, required VoidCallback onTap}) {
     final btn = ActionPillButton(
       icon: icon,
       label: label,
       height: 42,
+      alwaysExpanded: alwaysExpanded,
       onPressed: enabled ? onTap : () {},
     );
     if (enabled) return btn;

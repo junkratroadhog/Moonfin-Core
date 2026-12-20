@@ -161,6 +161,24 @@ class StorageService {
     _okMap(res);
   }
 
+  /// Dry-run connectivity check of unsaved form values — used by the "Verify" button before attaching.
+  /// Nothing is persisted server-side.
+  Future<StorageTestResult> verify({
+    required String type,
+    String path = '',
+    Map<String, dynamic> params = const {},
+  }) async {
+    final res = await _dio.post(
+      '$_baseUrl/storages/verify',
+      data: {'type': type, 'path': path, 'params': params},
+      options: _opts,
+    );
+    final m = _okMap(res);
+    return StorageTestResult.fromJson(
+      (m['test'] as Map?)?.cast<String, dynamic>() ?? {'ok': m['ok'] == true},
+    );
+  }
+
   /// Re-probe connectivity.
   Future<StorageTestResult> test(String id) async {
     final res = await _dio.post('$_baseUrl/storages/$id/test', options: _opts);
