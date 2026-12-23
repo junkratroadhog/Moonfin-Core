@@ -330,6 +330,27 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
   }
 
   // ── Row actions ──────────────────────────────────────────────────────────────
+  // Generic one-shot row action (role toggles): mark busy, run, refetch, surface any server error.
+  Future<void> _rowAction(String id, Future<void> Function() op) async {
+    setState(() {
+      _rowBusy = id;
+      _rowInfo.remove(id);
+    });
+    try {
+      await op();
+      if (!mounted) return;
+      await _reload();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _rowInfo[id] = _msg(e);
+        _rowInfoErr[id] = true;
+      });
+    } finally {
+      if (mounted) setState(() => _rowBusy = null);
+    }
+  }
+
   Future<void> _test(String id) async {
     setState(() {
       _rowBusy = id;
@@ -721,9 +742,148 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
                 ],
               ),
           ],
+          if (!d.isLocalMain && d.mounted && _confirmDetach != d.id) _roleActions(d),
         ],
       ),
     );
+  }
+
+  // ── Role controls (only for an attached, MOUNTED device with the matching role; server re-enforces) ──
+  Widget _roleActions(StorageDevice d) {
+    final isAdmin = _data?.viewer.isAdmin ?? false;
+    final busy = _rowBusy == d.id;
+    final canLibrary = isAdmin && d.role == 'library';
+    final canDownload = d.role == 'download';
+    final canArchive = isAdmin && d.role == 'archive';
+    if (!canLibrary && !canDownload && !canArchive) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Divider(color: Colors.white.withValues(alpha: 0.08), height: 1),
+          const SizedBox(height: 12),
+          if (canLibrary) _libraryRow(d, busy),
+          if (canDownload) _downloadRow(d, busy),
+          if (canArchive) _archiveRow(d, busy),
+        ],
+      ),
+    );
+  }
+
+  Widget _libraryRow(StorageDevice d, bool busy) {
+    if (d.library) {
+      return Row(
+        children: [
+          Expanded(
+            child: Text('Library: ${d.libraryName ?? d.libraryKind ?? 'added'}',
+                style: const TextStyle(fontSize: 13, color: Colors.white70)),
+          ),
+          _actionBtn(Icons.link_off, 'Remove library',
+              enabled: !busy, onTap: () => _rowAction(d.id, () => _service.removeLibrary(d.id))),
+        ],
+      );
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Add to library', style: _labelStyle()),
+        const SizedBox(height: 6),
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          _actionBtn(Icons.movie_outlined, 'Movies',
+              enabled: !busy,
+              onTap: () => _rowAction(d.id, () => _service.addLibrary(d.id, kind: 'movies'))),
+          _actionBtn(Icons.tv_outlined, 'TV',
+              enabled: !busy,
+              onTap: () => _rowAction(d.id, () => _service.addLibrary(d.id, kind: 'tv'))),
+        ]),
+      ],
+    );
+  }
+
+  Widget _downloadRow(StorageDevice d, bool busy) {
+    if (d.downloadTarget) {
+      return Row(
+        children: [
+          const Expanded(
+            child: Text('New downloads land here',
+                style: TextStyle(fontSize: 13, color: Colors.white70)),
+          ),
+          _actionBtn(Icons.cancel_outlined, 'Unset',
+              enabled: !busy,
+              onTap: () => _rowAction(d.id, () => _service.unsetDownloadTarget(d.id))),
+        ],
+      );
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: _actionBtn(Icons.download_outlined, 'Set as download target',
+          enabled: !busy, onTap: () => _rowAction(d.id, () => _service.setDownloadTarget(d.id))),
+    );
+  }
+
+  Widget _archiveRow(StorageDevice d, bool busy) {
+    if (d.archiveDays > 0) {
+      final moved = d.archiveMovedCount > 0 ? '  •  ${d.archiveMovedCount} moved' : '';
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Archiving titles older than ${d.archiveDays} days$moved',
+              style: const TextStyle(fontSize: 13, color: Colors.white70)),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            _actionBtn(Icons.play_arrow_rounded, 'Run now',
+                enabled: !busy, onTap: () => _rowAction(d.id, () => _service.archiveRun(d.id))),
+            _actionBtn(Icons.cancel_outlined, 'Turn off',
+                enabled: !busy, onTap: () => _rowAction(d.id, () => _service.archiveOff(d.id))),
+            _actionBtn(Icons.edit_outlined, 'Change…', enabled: !busy, onTap: () => _promptArchive(d)),
+          ]),
+        ],
+      );
+    }
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: _actionBtn(Icons.inventory_2_outlined, 'Set archive policy',
+          enabled: !busy, onTap: () => _promptArchive(d)),
+    );
+  }
+
+  Future<void> _promptArchive(StorageDevice d) async {
+    final ctrl = TextEditingController(text: d.archiveDays > 0 ? '${d.archiveDays}' : '90');
+    final days = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFF15161C),
+        title: const Text('Archive policy', style: TextStyle(color: Colors.white, fontSize: 16)),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+                'Move library titles whose newest file is older than this many days onto this device.',
+                style: TextStyle(fontSize: 12.5, color: Colors.white54)),
+            const SizedBox(height: 12),
+            TextField(
+              controller: ctrl,
+              keyboardType: TextInputType.number,
+              autofocus: true,
+              style: const TextStyle(color: Colors.white),
+              decoration: const InputDecoration(
+                  labelText: 'Days', labelStyle: TextStyle(color: Colors.white54)),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, int.tryParse(ctrl.text.trim())),
+              child: const Text('Set')),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (!mounted || days == null || days <= 0) return;
+    _rowAction(d.id, () => _service.setArchive(d.id, days));
   }
 
   // ── Shared bits ──
