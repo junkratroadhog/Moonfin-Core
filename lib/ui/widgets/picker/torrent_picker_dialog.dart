@@ -5,6 +5,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
 import 'package:go_router/go_router.dart';
+import 'package:moonfin_design/moonfin_design.dart';
 import 'package:playback_core/playback_core.dart';
 import 'package:server_core/server_core.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -646,7 +647,7 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
   Widget _ratingPill(ColorScheme cs) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.star_rounded, size: 16, color: Color(0xFFE6B422)),
+          const Icon(Icons.star, size: 16, color: AppColors.orange500),
           const SizedBox(width: 3),
           Text(widget.rating!.toStringAsFixed(1),
               style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: cs.onSurface)),

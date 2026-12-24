@@ -3,6 +3,7 @@ import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:get_it/get_it.dart';
+import 'package:moonfin_design/moonfin_design.dart';
 
 import '../../../data/services/log_service.dart';
 import '../../../data/services/picker/picker_models.dart';
@@ -569,12 +570,12 @@ class _RatingBadge extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.black.withValues(alpha: 0.6),
         borderRadius: BorderRadius.circular(6),
-        border: Border.all(color: const Color(0xFFE6B422), width: 1.5),
+        border: Border.all(color: AppColors.orange500, width: 1.5),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          const Icon(Icons.star_rounded, size: 13, color: Color(0xFFE6B422)),
+          const Icon(Icons.star, size: 13, color: AppColors.orange500),
           const SizedBox(width: 2),
           Text(rating.toStringAsFixed(1),
               style: const TextStyle(
