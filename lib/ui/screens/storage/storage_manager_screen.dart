@@ -60,6 +60,7 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
   bool _fVerifyBusy = false;
   String? _fVerifyMsg;
   bool _fVerifyOk = false;
+  bool _fAdvanced = false; // reveal optional/advanced credential fields
 
   // Per-row transient state.
   String? _rowBusy; // device id currently testing/detaching
@@ -201,6 +202,7 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
       _editingId = null;
       _fErr = null;
       _resetVerify();
+      _fAdvanced = false;
       _fName.clear();
       _fType = types.isNotEmpty ? types.first : '';
       _fRole = (_schema?.roles.isNotEmpty ?? false) ? _schema!.roles.first : 'archive';
@@ -215,6 +217,7 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
       _editingId = d.id;
       _fErr = null;
       _resetVerify();
+      _fAdvanced = false;
       _fName.text = d.name;
       _fType = d.type;
       _fRole = d.role.isNotEmpty ? d.role : 'archive';
@@ -245,6 +248,48 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
     return true;
   }
 
+  // Non-empty form params. For Drive, a pasted folder LINK is reduced to its id so root_folder_id
+  // confines all access to that one folder (rclone roots there — nothing outside is reachable).
+  Map<String, dynamic> _formParams() {
+    final params = <String, dynamic>{};
+    for (final e in _fParams.entries) {
+      final v = e.value.text.trim();
+      if (v.isNotEmpty) params[e.key] = v;
+    }
+    if (_fType == 'drive' && params['root_folder_id'] is String) {
+      params['root_folder_id'] = _driveFolderId(params['root_folder_id'] as String);
+    }
+    return params;
+  }
+
+  String _driveFolderId(String s) {
+    final m = RegExp(r'(?:folders/|[?&]id=)([A-Za-z0-9_-]{10,})').firstMatch(s);
+    return (m != null ? m.group(1)! : s).trim();
+  }
+
+  // Front-and-centre fields vs the rest. Drive is simplified to just sign-in + folder.
+  List<StorageField> _primaryFields(StorageTypeSpec spec) => _fType == 'drive'
+      ? spec.fields.where((f) => f.key == 'token' || f.key == 'root_folder_id').toList()
+      : spec.fields.where((f) => f.required).toList();
+
+  List<StorageField> _advancedFields(StorageTypeSpec spec) {
+    final primary = _primaryFields(spec).map((f) => f.key).toSet();
+    return spec.fields.where((f) => !primary.contains(f.key)).toList();
+  }
+
+  Widget _schemaField(StorageField f, bool editing) {
+    var label = _label(f.key);
+    var hint = editing && f.secret ? 'leave blank to keep current' : f.hint;
+    if (_fType == 'drive' && f.key == 'token') {
+      label = 'Google sign-in';
+      hint = editing ? 'leave blank to keep current' : 'paste the token from:  rclone authorize "drive"';
+    } else if (_fType == 'drive' && f.key == 'root_folder_id') {
+      label = 'Folder';
+      hint = 'paste the Drive folder link or ID — Moonfin only ever touches this folder';
+    }
+    return _field(label, _fParams[f.key]!, hint, required: f.required && !editing, obscure: f.secret);
+  }
+
   bool get _canVerify {
     if (_fVerifyBusy || _fType.isEmpty) return false;
     final spec = _spec;
@@ -257,11 +302,7 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
   }
 
   Future<void> _verify() async {
-    final params = <String, dynamic>{};
-    for (final e in _fParams.entries) {
-      final v = e.value.text.trim();
-      if (v.isNotEmpty) params[e.key] = v;
-    }
+    final params = _formParams();
     setState(() {
       _fVerifyBusy = true;
       _resetVerify();
@@ -287,11 +328,7 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
   }
 
   Future<void> _submitForm() async {
-    final params = <String, dynamic>{};
-    for (final e in _fParams.entries) {
-      final v = e.value.text.trim();
-      if (v.isNotEmpty) params[e.key] = v; // omit blanks → create validates, edit keeps existing
-    }
+    final params = _formParams(); // omit blanks → create validates, edit keeps existing
     setState(() {
       _fBusy = true;
       _fErr = null;
@@ -550,20 +587,30 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
           ),
           const SizedBox(height: 14),
 
-          // Per-type credential fields (data-driven from the schema).
-          if (spec != null)
-            for (final f in spec.fields)
-              _field(
-                _label(f.key),
-                _fParams[f.key]!,
-                editing && f.secret ? 'leave blank to keep current' : f.hint,
-                required: f.required && !editing,
-                obscure: f.secret,
+          // Credential fields — the essentials up front, the rest tucked under "Advanced".
+          if (spec != null) ...[
+            for (final f in _primaryFields(spec)) _schemaField(f, editing),
+            // Path / subfolder (Drive is confined by its Folder field, so it needs no separate path).
+            if (_fType != 'drive' && (spec.pathRequired || spec.pathExample.isNotEmpty))
+              _field('Path', _fPath, spec.pathExample, required: spec.pathRequired && !editing),
+            if (_advancedFields(spec).isNotEmpty) ...[
+              InkWell(
+                onTap: () => setState(() => _fAdvanced = !_fAdvanced),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(_fAdvanced ? Icons.expand_less : Icons.expand_more,
+                        size: 18, color: Colors.white54),
+                    const SizedBox(width: 4),
+                    const Text('Advanced options',
+                        style: TextStyle(fontSize: 12.5, color: Colors.white54)),
+                  ]),
+                ),
               ),
-
-          // Path (shown when the type uses one).
-          if (spec != null && (spec.pathRequired || spec.pathExample.isNotEmpty))
-            _field('Path', _fPath, spec.pathExample, required: spec.pathRequired && !editing),
+              if (_fAdvanced)
+                for (final f in _advancedFields(spec)) _schemaField(f, editing),
+            ],
+          ],
 
           if (_fErr != null)
             Padding(
