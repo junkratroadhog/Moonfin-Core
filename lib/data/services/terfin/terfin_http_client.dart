@@ -44,6 +44,9 @@ class TerfinHttpClient {
         handler.next(error);
       },
     ));
+    // Retry transient discover failures BEFORE they reach the UI (added before the unwrap interceptor so
+    // response-phase unwrap runs first, then this decides on the status). See _RetryInterceptor.
+    _dio.interceptors.add(_RetryInterceptor(_dio));
     _dio.interceptors.add(_ProxyUnwrapInterceptor());
   }
 
@@ -972,6 +975,50 @@ class TerfinHttpClient {
 
   void close() {
     _dio.close();
+  }
+}
+
+// Absorbs the intermittent Jellyseerr→TMDB failures behind the discover feeds — an occasional upstream
+// 5xx or a dropped connection that succeeds on a repeat (exactly what a manual "Retry" does). Retries
+// GET requests to discover paths up to twice with a short backoff so a transient blip never surfaces as
+// "unable to retrieve" on the discover page. An attempt counter in RequestOptions.extra bounds it so it
+// can never loop. Only discover reads are retried — mutations (request/watchlist writes) are untouched.
+class _RetryInterceptor extends Interceptor {
+  _RetryInterceptor(this._dio);
+  final Dio _dio;
+  static const _maxAttempts = 3; // 1 initial try + 2 retries
+
+  bool _retryable(RequestOptions o, int? status) =>
+      o.method.toUpperCase() == 'GET' &&
+      o.path.contains('/discover/') &&
+      (status == null || status >= 500 || status == 429);
+
+  Future<Response?> _retry(RequestOptions o) async {
+    final attempt = (o.extra['mfAttempt'] as int?) ?? 1;
+    if (attempt >= _maxAttempts) return null;
+    await Future<void>.delayed(Duration(milliseconds: 350 * attempt));
+    o.extra['mfAttempt'] = attempt + 1;
+    return _dio.fetch(o); // re-runs the chain (incl. this interceptor) → escalates until bounded
+  }
+
+  @override
+  void onResponse(Response response, ResponseInterceptorHandler handler) async {
+    if (_retryable(response.requestOptions, response.statusCode)) {
+      final retried = await _retry(response.requestOptions).catchError((_) => null);
+      if (retried != null) return handler.resolve(retried);
+    }
+    handler.next(response);
+  }
+
+  @override
+  void onError(DioException err, ErrorInterceptorHandler handler) async {
+    if (_retryable(err.requestOptions, err.response?.statusCode)) {
+      try {
+        final retried = await _retry(err.requestOptions);
+        if (retried != null) return handler.resolve(retried);
+      } catch (_) {/* retry also failed → surface the original error below */}
+    }
+    handler.next(err);
   }
 }
 
