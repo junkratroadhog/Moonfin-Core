@@ -761,7 +761,10 @@ class _StorageManagerScreenState extends State<StorageManagerScreen> {
               Row(
                 children: [
                   const Expanded(
-                    child: Text('Detach this device? Your data on it is kept.',
+                    child: Text(
+                        'Detach forgets this device and removes its library. Your files are kept, but '
+                        're-adding it later re-catalogues it. To pause temporarily and keep everything, '
+                        'use Unmount instead.',
                         style: TextStyle(fontSize: 12.5, color: Colors.white54)),
                   ),
                   _actionBtn(Icons.close, 'Cancel',
