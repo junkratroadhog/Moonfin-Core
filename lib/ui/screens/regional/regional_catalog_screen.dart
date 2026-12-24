@@ -9,6 +9,7 @@ import '../../../data/services/picker/picker_models.dart';
 import '../../../data/services/picker/picker_service.dart';
 import '../../../preference/user_preferences.dart';
 import '../../../util/platform_detection.dart';
+import '../../widgets/local_search_field.dart';
 import '../../widgets/media_card.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/picker/torrent_picker_dialog.dart';
@@ -35,6 +36,7 @@ class RegionalCatalogScreen extends StatefulWidget {
 class _RegionalCatalogScreenState extends State<RegionalCatalogScreen> {
   final PickerService _service = PickerService();
   final TextEditingController _searchController = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
 
   bool _isLoading = true;
   String? _error;
@@ -91,6 +93,7 @@ class _RegionalCatalogScreenState extends State<RegionalCatalogScreen> {
     _poll?.cancel();
     _backdropDebounce?.cancel();
     _searchController.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -162,6 +165,7 @@ class _RegionalCatalogScreenState extends State<RegionalCatalogScreen> {
       year: item.year,
       mediaType: item.mediaType,
       presetReleases: item.releases,
+      rating: item.rating,
     );
   }
 
@@ -274,36 +278,15 @@ class _RegionalCatalogScreenState extends State<RegionalCatalogScreen> {
   }
 
   Widget _searchBox(ColorScheme cs) {
-    final ink = cs.onSurface;
+    // The app's standard library search box (rounded, filled, clear button, focus border) — not a
+    // bespoke field — so it matches every other list screen.
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-        decoration: BoxDecoration(
-          color: ink.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(8),
-        ),
-        child: Row(
-          children: [
-            Icon(Icons.search, size: 20, color: ink.withValues(alpha: 0.6)),
-            const SizedBox(width: 10),
-            Expanded(
-              child: TextField(
-                controller: _searchController,
-                onChanged: (v) => setState(() => _search = v),
-                style: TextStyle(fontSize: 16, color: ink),
-                cursorColor: cs.primary,
-                decoration: InputDecoration(
-                  isDense: true,
-                  border: InputBorder.none,
-                  hintText: 'Search ${widget.indexerName} titles',
-                  hintStyle:
-                      TextStyle(fontSize: 14, color: ink.withValues(alpha: 0.4)),
-                ),
-              ),
-            ),
-          ],
-        ),
+      child: LocalSearchField(
+        controller: _searchController,
+        focusNode: _searchFocus,
+        hint: 'Search ${widget.indexerName} titles',
+        onChanged: (v) => setState(() => _search = v),
       ),
     );
   }
@@ -493,6 +476,12 @@ class _CatalogCardState extends State<_CatalogCard> {
                             left: 8,
                             child: _QualityBadge(quality: item.quality!),
                           ),
+                        if (item.rating != null && item.rating! > 0)
+                          Positioned(
+                            top: 8,
+                            right: 8,
+                            child: _RatingBadge(rating: item.rating!),
+                          ),
                       ],
                     ),
                   ),
@@ -564,6 +553,37 @@ class _QualityBadge extends StatelessWidget {
               shadows: const [
                 Shadow(color: Colors.black, blurRadius: 2, offset: Offset(0, 1)),
               ])),
+    );
+  }
+}
+
+// TMDB rating badge for the top-right of a poster: gold star + one-decimal score.
+class _RatingBadge extends StatelessWidget {
+  final double rating;
+  const _RatingBadge({required this.rating});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.6),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: const Color(0xFFE6B422), width: 1.5),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.star_rounded, size: 13, color: Color(0xFFE6B422)),
+          const SizedBox(width: 2),
+          Text(rating.toStringAsFixed(1),
+              style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  shadows: [Shadow(color: Colors.black, blurRadius: 2, offset: Offset(0, 1))])),
+        ],
+      ),
     );
   }
 }

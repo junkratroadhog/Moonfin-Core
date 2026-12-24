@@ -16,6 +16,7 @@ import '../../../data/services/picker/picker_service.dart';
 import '../../navigation/destinations.dart';
 import '../action_pill_button.dart';
 import '../detail_glyph.dart';
+import '../local_search_field.dart';
 import '../version_chooser.dart';
 
 // "Pick a Torrent" — a faithful Flutter port of the TV app's SelectTorrentPopup
@@ -88,6 +89,7 @@ void showTorrentPickerDialog(
   int? year,
   String? backdrop,
   String mediaType = 'movie',
+  double? rating,
   List<TorrentRelease>? presetReleases,
   // Optional override for the completed-row Play button. When null (the usual case), the picker
   // resolves the library item by TMDB id/title and plays it itself — so a finished MOVIE pick always
@@ -105,6 +107,7 @@ void showTorrentPickerDialog(
       title: title,
       year: year,
       mediaType: mediaType,
+      rating: rating,
       presetReleases: presetReleases,
       onPlay: onPlay,
     ),
@@ -120,6 +123,7 @@ class TorrentPickerDialog extends StatefulWidget {
   final String title;
   final int? year;
   final String mediaType;
+  final double? rating;
   final List<TorrentRelease>? presetReleases;
   final void Function(TorrentRelease release)? onPlay;
 
@@ -129,6 +133,7 @@ class TorrentPickerDialog extends StatefulWidget {
     required this.title,
     this.year,
     this.mediaType = 'movie',
+    this.rating,
     this.presetReleases,
     this.onPlay,
   });
@@ -140,6 +145,7 @@ class TorrentPickerDialog extends StatefulWidget {
 class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
   final PickerService _service = PickerService();
   final TextEditingController _searchCtl = TextEditingController();
+  final FocusNode _searchFocus = FocusNode();
 
   List<TorrentRelease> _releases = [];
   Map<String, _Dl> _dl = {};
@@ -182,6 +188,7 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
     _cancel?.cancel('closed');
     _poll?.cancel();
     _searchCtl.dispose();
+    _searchFocus.dispose();
     super.dispose();
   }
 
@@ -626,6 +633,26 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
     );
   }
 
+  // The best quality present across all fetched releases (for the header badge), or null if unknown.
+  String? get _maxQuality {
+    String? best;
+    for (final r in _releases) {
+      if (r.quality.isEmpty) continue;
+      if (best == null || _qrank(r.quality) > _qrank(best)) best = r.quality;
+    }
+    return best;
+  }
+
+  Widget _ratingPill(ColorScheme cs) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.star_rounded, size: 16, color: Color(0xFFE6B422)),
+          const SizedBox(width: 3),
+          Text(widget.rating!.toStringAsFixed(1),
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: cs.onSurface)),
+        ],
+      );
+
   Widget _header(ColorScheme cs) {
     final ink = cs.onSurface;
     final vis = _visible.length;
@@ -656,6 +683,15 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
                   fontWeight: FontWeight.w600,
                   color: ink.withValues(alpha: 0.6),
                   fontFeatures: const [FontFeature.tabularFigures()])),
+        ],
+        // Movie rating + the best quality available, sitting between the "results" text and Refresh.
+        if (widget.rating != null && widget.rating! > 0) ...[
+          const SizedBox(width: 12),
+          _ratingPill(cs),
+        ],
+        if (_maxQuality != null) ...[
+          const SizedBox(width: 10),
+          _MaxQualityBadge(quality: _maxQuality!),
         ],
         const SizedBox(width: 10),
         // Circular icon that expands into a labeled pill on hover/focus (the TV ActionButton).
@@ -688,36 +724,13 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
   }
 
   Widget _searchBox(ColorScheme cs) {
-    final ink = cs.onSurface;
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      decoration: BoxDecoration(
-        color: ink.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: Row(
-        children: [
-          DetailGlyph(PickerChromeIconPaths.search,
-              size: 20,
-              color: ink.withValues(alpha: 0.6),
-              viewBox: PickerChromeIconPaths.viewBox),
-          const SizedBox(width: 10),
-          Expanded(
-            child: TextField(
-              controller: _searchCtl,
-              onChanged: (v) => setState(() => _search = v),
-              style: TextStyle(fontSize: 16, color: ink),
-              cursorColor: cs.primary,
-              decoration: InputDecoration(
-                isDense: true,
-                border: InputBorder.none,
-                hintText: 'Search the list — e.g. season 2, complete, 1080p, S02E05',
-                hintStyle: TextStyle(fontSize: 14, color: ink.withValues(alpha: 0.4)),
-              ),
-            ),
-          ),
-        ],
-      ),
+    // The app's standard library search box (rounded, filled, clear button, focus border) — not a
+    // bespoke field — so the picker matches every other search surface in the app.
+    return LocalSearchField(
+      controller: _searchCtl,
+      focusNode: _searchFocus,
+      hint: 'Search the list — e.g. season 2, complete, 1080p, S02E05',
+      onChanged: (v) => setState(() => _search = v),
     );
   }
 
@@ -900,6 +913,36 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
 }
 
 // ---- row -----------------------------------------------------------------------------------------
+
+// Gold 4K / silver 1080p pill for the header's "best quality available" (mirrors the catalog badge).
+class _MaxQualityBadge extends StatelessWidget {
+  final String quality;
+  const _MaxQualityBadge({required this.quality});
+
+  @override
+  Widget build(BuildContext context) {
+    final q = quality.toLowerCase();
+    final is4k = q.contains('4k') || q.contains('2160') || q.contains('uhd');
+    final is1080 = q.contains('1080');
+    final Color fg = is4k
+        ? const Color(0xFFE6B422)
+        : is1080
+            ? const Color(0xFFCFD4DA)
+            : Colors.white;
+    final label = is4k ? '4K' : (is1080 ? '1080p' : quality);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: Colors.black.withValues(alpha: 0.5),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+            color: (is4k || is1080) ? fg : Colors.white.withValues(alpha: 0.25), width: 1.5),
+      ),
+      child: Text(label,
+          style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w700)),
+    );
+  }
+}
 
 class _TorrentRow extends StatelessWidget {
   final ColorScheme cs;
