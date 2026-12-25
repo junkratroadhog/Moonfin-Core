@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
+import 'package:get_it/get_it.dart';
 import 'package:moonfin_design/moonfin_design.dart';
 
+import '../../../data/services/plugin_sync_service.dart';
 import '../../../l10n/app_localizations.dart';
+import '../../navigation/destinations.dart';
 import '../../../preference/bottom_nav_tabs.dart';
 import '../../../preference/preference_constants.dart';
 import '../../screens/settings/settings_side_panel.dart';
@@ -66,6 +69,7 @@ Future<void> showBottomNavbarHub({
             }),
             onFriends: () => then(() => FriendsNavSlot.open(context)),
             onMessages: () => then(() => showServerMessagesDialog(context)),
+            onStorage: () => then(() => context.navigateTopLevel(Destinations.storageManager)),
             onSettings: () => then(
               () => SettingsPanel.open(context, const SettingsSidePanel()),
             ),
@@ -85,6 +89,7 @@ class _BottomNavbarHub extends StatelessWidget {
   final ValueChanged<BottomNavHubTile> onTile;
   final VoidCallback onFriends;
   final VoidCallback onMessages;
+  final VoidCallback onStorage;
   final VoidCallback onSettings;
 
   const _BottomNavbarHub({
@@ -94,6 +99,7 @@ class _BottomNavbarHub extends StatelessWidget {
     required this.onTile,
     required this.onFriends,
     required this.onMessages,
+    required this.onStorage,
     required this.onSettings,
   });
 
@@ -217,6 +223,15 @@ class _BottomNavbarHub extends StatelessWidget {
                     theme: theme,
                     trailing: _countBadge(controller.unreadMessages),
                     onTap: onMessages,
+                  ),
+                // Storage Manager — the mobile counterpart of the desktop sidebar entry (admin/
+                // downloader; same seerr-available gate).
+                if (GetIt.instance<PluginSyncService>().seerrAvailable)
+                  _HubRow(
+                    icon: Icons.storage_rounded,
+                    label: 'Storage',
+                    theme: theme,
+                    onTap: onStorage,
                   ),
                 _HubRow(
                   icon: Icons.settings_rounded,
