@@ -14,7 +14,7 @@ import '../../widgets/local_search_field.dart';
 import '../../widgets/media_card.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/picker/torrent_picker_dialog.dart';
-import '../../widgets/quality_badge.dart';
+import '../../widgets/uhd_quality_badge.dart';
 
 // Flutter port of the TV SeerrIndexerCatalog (tv-client views/SeerrIndexerCatalog). A library-styled
 // view of ONE indexer's pre-scraped catalog (e.g. 1TamilMV): header (name + item count), a toolbar
@@ -476,7 +476,7 @@ class _CatalogCardState extends State<_CatalogCard> {
                           Positioned(
                             top: 8,
                             left: 8,
-                            child: QualityBadge(resolution: item.quality!),
+                            child: UhdQualityBadge(resolution: item.quality!),
                           ),
                         if (item.rating != null && item.rating! > 0)
                           Positioned(
