@@ -3,6 +3,7 @@ import 'dart:math' show Random;
 import 'dart:ui' show ImageFilter;
 import 'package:collection/collection.dart';
 import '../../../widgets/offline_aware_image.dart';
+import '../../../widgets/quality_badge.dart';
 import '../../../widgets/anime_marker_badge.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -4905,7 +4906,8 @@ class _ModernDetailContentState extends State<ModernDetailContent> {
         );
       }
       pieces.addAll(
-        badges.map((b) => _techChip(theme, b)),
+        badges.map((b) =>
+            isResolutionBadge(b) ? QualityBadge(resolution: b, compact: true) : _techChip(theme, b)),
       );
     }
 

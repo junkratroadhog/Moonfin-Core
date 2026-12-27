@@ -989,21 +989,12 @@ class _TorrentRow extends StatelessWidget {
   }
 
   Widget _meta(Color ink, bool completed) {
-    final r = _qrank(rel.quality);
-    final Color qBg, qFg;
-    if (r >= 4) {
-      qBg = cs.primary.withValues(alpha: 0.2);
-      qFg = cs.primary;
-    } else if (r >= 2) {
-      qBg = const Color(0xFF78B4FF).withValues(alpha: 0.16);
-      qFg = const Color(0xFF8FBCFF);
-    } else {
-      qBg = ink.withValues(alpha: 0.06);
-      qFg = ink.withValues(alpha: 0.5);
-    }
     return Row(
       children: [
-        _mchip(rel.quality.isEmpty ? '?' : rel.quality, qBg, qFg),
+        // The metallic quality badge (same as the version chooser / catalog), compact for the row.
+        rel.quality.isEmpty
+            ? _mchip('?', ink.withValues(alpha: 0.06), ink.withValues(alpha: 0.5))
+            : QualityBadge(resolution: rel.quality, compact: true),
         const SizedBox(width: 8),
         _mchip('${rel.seeders} seeds', const Color(0xFF34C759).withValues(alpha: 0.18),
             const Color(0xFF5FD97E),

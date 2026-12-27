@@ -111,6 +111,7 @@ import '../../widgets/rating_display.dart';
 import '../../widgets/personal_rating_dialog.dart';
 import '../../widgets/track_action_dialog.dart';
 import '../../widgets/track_selector_dialog.dart';
+import '../../widgets/quality_badge.dart';
 import '../../widgets/version_chooser.dart';
 import '../../../data/services/picker/downloads_service.dart';
 import '../../widgets/remote_play_to_session_dialog.dart';
@@ -4687,7 +4688,8 @@ class DetailMetadataRow extends StatelessWidget {
               spacing: 6,
               runSpacing: 4,
               children: [
-                ...badges.map((b) => _techChip(theme, b)),
+                ...badges.map((b) =>
+                    isResolutionBadge(b) ? QualityBadge(resolution: b, compact: true) : _techChip(theme, b)),
                 ...extraBadges,
               ],
             ),

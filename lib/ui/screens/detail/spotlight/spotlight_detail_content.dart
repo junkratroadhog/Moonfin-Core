@@ -27,6 +27,7 @@ import '../../../../util/platform_detection.dart';
 import '../../../navigation/destinations.dart';
 import '../../../navigation/playback_launcher.dart';
 import '../../../widgets/focus/can_claim_initial_focus.dart';
+import '../../../widgets/quality_badge.dart';
 import '../../../widgets/live_tv/incomplete_recording.dart';
 import '../../../widgets/logo_view.dart';
 import '../../../widgets/navigation_layout.dart';
@@ -1012,7 +1013,8 @@ class _SpotlightDetailContentState extends State<SpotlightDetailContent> {
         ),
       );
     }
-    pieces.addAll(tech.badges.map((b) => _techChip(theme, b)));
+    pieces.addAll(tech.badges.map((b) =>
+        isResolutionBadge(b) ? QualityBadge(resolution: b, compact: true) : _techChip(theme, b)));
     if (pieces.isEmpty) return null;
 
     return Wrap(
