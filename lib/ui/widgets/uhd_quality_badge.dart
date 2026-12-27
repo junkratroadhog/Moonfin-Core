@@ -102,33 +102,41 @@ class UhdQualityBadge extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              Text(
-                t.big,
-                style: TextStyle(
-                  fontSize: bigSize,
-                  fontWeight: FontWeight.w900,
-                  height: 1.0,
-                  letterSpacing: -0.3,
-                  color: t.text,
-                ),
-              ),
+              _label(t.big, bigSize, -0.3, t.text),
               if (hasSub) ...[
                 SizedBox(height: 1.5 * scale),
-                Text(
-                  t.sub,
-                  style: TextStyle(
-                    fontSize: subSize,
-                    fontWeight: FontWeight.w800,
-                    height: 1.0,
-                    letterSpacing: 0.6,
-                    color: t.text,
-                  ),
-                ),
+                _label(t.sub, subSize, 0.6, t.text),
               ],
             ],
           ),
         ],
       ),
+    );
+  }
+
+  // Text at max weight, thickened further with a same-colour stroke overlay so the glyphs read ~2x
+  // bolder than a plain w900 (the font has no heavier weight to go to).
+  Widget _label(String text, double size, double spacing, Color color) {
+    final base = TextStyle(
+      fontSize: size,
+      fontWeight: FontWeight.w900,
+      height: 1.0,
+      letterSpacing: spacing,
+    );
+    return Stack(
+      children: [
+        Text(
+          text,
+          style: base.copyWith(
+            foreground: Paint()
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = size * 0.12
+              ..strokeJoin = StrokeJoin.round
+              ..color = color,
+          ),
+        ),
+        Text(text, style: base.copyWith(color: color)),
+      ],
     );
   }
 }
