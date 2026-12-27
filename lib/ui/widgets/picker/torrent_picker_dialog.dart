@@ -1263,55 +1263,23 @@ class _DownloadingGlyphState extends State<_DownloadingGlyph>
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
         animation: _c,
-        builder: (context, _) => CustomPaint(
-          size: Size.square(widget.size),
-          painter: _DownloadFlowPainter(_c.value, widget.color),
-        ),
+        builder: (context, _) {
+          // The app's STANDARD download glyph (same icon as the Download button), nudged downward on a
+          // loop — fades in near the top, slides down, fades out at the bottom — reading as "downloading"
+          // without a bespoke, differently-drawn arrow.
+          final t = _c.value;
+          final travel = Curves.easeIn.transform(t);
+          final dy = (-0.16 + 0.40 * travel) * widget.size;
+          final a = t < 0.14 ? t / 0.14 : (t > 0.72 ? (1 - t) / 0.28 : 1.0);
+          return Opacity(
+            opacity: a.clamp(0.0, 1.0),
+            child: Transform.translate(
+              offset: Offset(0, dy),
+              child: DetailGlyph(DetailIconPaths.download, size: widget.size, color: widget.color),
+            ),
+          );
+        },
       );
-}
-
-class _DownloadFlowPainter extends CustomPainter {
-  final double t;
-  final Color color;
-  _DownloadFlowPainter(this.t, this.color);
-
-  @override
-  void paint(Canvas canvas, Size s) {
-    final w = s.width, h = s.height;
-    final sw = w * 0.09;
-    Paint stroke(double alpha) => Paint()
-      ..color = color.withValues(alpha: alpha.clamp(0.0, 1.0))
-      ..strokeWidth = sw
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round
-      ..style = PaintingStyle.stroke;
-
-    // The tray / flatline the arrow flows into (static).
-    final lineY = h * 0.80;
-    canvas.drawLine(Offset(w * 0.28, lineY), Offset(w * 0.72, lineY), stroke(1.0));
-
-    // Arrow (shaft + downward chevron) travels down into the line, fading in at the top and out as it
-    // merges — then the controller loops, so it "flows" continuously.
-    final travel = Curves.easeIn.transform(t);
-    final headStart = h * 0.36, headEnd = lineY - h * 0.05;
-    final headY = headStart + (headEnd - headStart) * travel;
-    final shaftTop = headY - h * 0.30;
-    final double a = t < 0.14
-        ? t / 0.14
-        : (t > 0.72 ? ((1 - t) / 0.28) : 1.0);
-    final arrow = stroke(a);
-    final cx = w * 0.5;
-    canvas.drawLine(Offset(cx, shaftTop), Offset(cx, headY), arrow); // shaft
-    final hw = w * 0.16, hh = h * 0.13;
-    final head = Path()
-      ..moveTo(cx - hw, headY - hh)
-      ..lineTo(cx, headY)
-      ..lineTo(cx + hw, headY - hh);
-    canvas.drawPath(head, arrow); // chevron pointing down into the tray
-  }
-
-  @override
-  bool shouldRepaint(covariant _DownloadFlowPainter old) => old.t != t || old.color != color;
 }
 
 class _BlinkingDots extends StatefulWidget {
