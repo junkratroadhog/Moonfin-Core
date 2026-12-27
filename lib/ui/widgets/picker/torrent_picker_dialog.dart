@@ -1039,7 +1039,48 @@ class _TorrentRow extends StatelessWidget {
     );
   }
 
+  // Morph smoothly between action states (Download → "Starting…" circle → Cancel pill → Play/Delete):
+  // AnimatedSwitcher cross-fades the content while AnimatedSize animates the box from the 46px circle to
+  // the wider pill, so the shape/width change eases instead of snapping. Keyed by the VISUAL state so a
+  // live progress update (same 'downloading' key) just repaints the gradient — no re-transition, no jitter.
   Widget _action(BuildContext context) {
+    return AnimatedSize(
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeInOutCubic,
+      alignment: Alignment.centerRight,
+      child: AnimatedSwitcher(
+        duration: const Duration(milliseconds: 220),
+        switchInCurve: Curves.easeOut,
+        switchOutCurve: Curves.easeIn,
+        // Right-align the stacked outgoing/incoming children so the box grows leftward from the fixed
+        // right edge of the row (default is centre, which would make it jump).
+        layoutBuilder: (current, previous) => Stack(
+          alignment: Alignment.centerRight,
+          children: [...previous, if (current != null) current],
+        ),
+        transitionBuilder: (child, anim) => FadeTransition(opacity: anim, child: child),
+        child: KeyedSubtree(key: ValueKey(_actionStateKey()), child: _actionInner(context)),
+      ),
+    );
+  }
+
+  // Stable per-visual-state key for the AnimatedSwitcher above (progress % intentionally excluded so a
+  // poll within 'downloading' doesn't retrigger the transition).
+  String _actionStateKey() {
+    final status = dl?.status;
+    if (!loaded && status == null) return 'placeholder';
+    if (status == 'downloading') return 'downloading';
+    if (status == 'completed') {
+      final showPlay = canPlay && (dl?.imported ?? false);
+      final showDelete = dl?.inClient ?? false;
+      if (showPlay || showDelete) return 'done';
+    }
+    if (status == 'sending') return 'sending';
+    if (status == 'deleting') return 'deleting';
+    return status == 'failed' ? 'retry' : 'download';
+  }
+
+  Widget _actionInner(BuildContext context) {
     final ink = cs.onSurface;
     final status = dl?.status;
     final pct = (((dl?.progress ?? 0) * 100).round()).clamp(0, 100);
@@ -1137,9 +1178,12 @@ class _TorrentRow extends StatelessWidget {
 
   Widget _progressPill(
       {required VoidCallback onTap, required Widget child, Gradient? gradient}) {
+    // Fully-rounded pill (radius = height/2) — matches the circular action buttons it morphs from/to,
+    // instead of the old rounded-rectangle look.
+    final radius = BorderRadius.circular(23);
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
+      borderRadius: radius,
       child: Container(
         constraints: const BoxConstraints(minWidth: 132),
         height: 46,
@@ -1147,7 +1191,7 @@ class _TorrentRow extends StatelessWidget {
         padding: const EdgeInsets.symmetric(horizontal: 18),
         decoration: BoxDecoration(
           gradient: gradient,
-          borderRadius: BorderRadius.circular(14),
+          borderRadius: radius,
         ),
         child: child,
       ),
