@@ -114,7 +114,7 @@ class UhdQualityBadge extends StatelessWidget {
     );
   }
 
-  // Text at max weight, thickened further with a same-colour stroke overlay so the glyphs read ~2x
+  // Text at max weight, thickened further with a same-colour stroke overlay so the glyphs read ~1.5x
   // bolder than a plain w900 (the font has no heavier weight to go to).
   Widget _label(String text, double size, double spacing, Color color) {
     final base = TextStyle(
@@ -130,7 +130,7 @@ class UhdQualityBadge extends StatelessWidget {
           style: base.copyWith(
             foreground: Paint()
               ..style = PaintingStyle.stroke
-              ..strokeWidth = size * 0.12
+              ..strokeWidth = size * 0.06
               ..strokeJoin = StrokeJoin.round
               ..color = color,
           ),
