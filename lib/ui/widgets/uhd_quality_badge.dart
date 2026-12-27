@@ -50,14 +50,22 @@ _UhdTier _tierFor(String? resolution) {
 
 class UhdQualityBadge extends StatelessWidget {
   final String? resolution;
-  // Scales the whole badge; 1.0 ≈ the poster-corner size. Use smaller for inline chip rows later.
+  // Scales the whole badge; 1.0 ≈ the poster-corner size. Use smaller for inline chip rows.
   final double scale;
-  const UhdQualityBadge({super.key, required this.resolution, this.scale = 1.0});
+  // Full lockup (resolution over "ULTRA HD") vs. a single-line label only. The descriptor turns to mush
+  // below ~0.8 scale, so dense inline spots (picker rows, the detail tech strip) drop it.
+  final bool showDescriptor;
+  const UhdQualityBadge({
+    super.key,
+    required this.resolution,
+    this.scale = 1.0,
+    this.showDescriptor = true,
+  });
 
   @override
   Widget build(BuildContext context) {
     final t = _tierFor(resolution);
-    final hasSub = t.sub.isNotEmpty;
+    final hasSub = t.sub.isNotEmpty && showDescriptor;
     final double bigSize = (t.big.length >= 4 ? 13.0 : 15.0) * scale;
     final double subSize = 7.0 * scale;
 
@@ -114,7 +122,7 @@ class UhdQualityBadge extends StatelessWidget {
     );
   }
 
-  // Text at max weight, thickened further with a same-colour stroke overlay so the glyphs read ~1.5x
+  // Text at max weight, thickened further with a same-colour stroke overlay so the glyphs read ~1.25x
   // bolder than a plain w900 (the font has no heavier weight to go to).
   Widget _label(String text, double size, double spacing, Color color) {
     final base = TextStyle(
@@ -130,7 +138,7 @@ class UhdQualityBadge extends StatelessWidget {
           style: base.copyWith(
             foreground: Paint()
               ..style = PaintingStyle.stroke
-              ..strokeWidth = size * 0.06
+              ..strokeWidth = size * 0.03
               ..strokeJoin = StrokeJoin.round
               ..color = color,
           ),
