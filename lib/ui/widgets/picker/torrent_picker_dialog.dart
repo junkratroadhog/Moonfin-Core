@@ -156,6 +156,13 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
   // round-trip lands (that round-trip is ~1s because the backend scans *arr import history). Only the
   // terminal 'completed' state is memoised; transient states (downloading/sending) are not.
   static final Map<String, _Dl> _statusMemo = {};
+  // Rows the user just cancelled (key → when). The torrent can linger in qBit for a poll cycle or two
+  // before removal propagates, so /grab/status would keep reporting it 'downloading' and the poll would
+  // revert the optimistic Download back to Cancel. While a key is here, the poll ignores a still-active
+  // status for it (keeps Download); cleared the moment the backend reports it gone, on re-grab, or after
+  // a short grace (so a cancel that genuinely failed correctly flips back to Cancel).
+  final Map<String, DateTime> _cancelledAt = {};
+  static const _cancelGrace = Duration(seconds: 12);
   // False until per-release status is authoritative for the current list — either the backend embedded it
   // (preset / cached /releases, both `statusResolved`) or the first /grab/status poll has returned. While
   // false, a row with no known status shows a reserved-width placeholder (NOT Download) so it never
@@ -372,6 +379,15 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
           if (s == 'sending' || s == 'deleting') return; // don't clobber an in-flight grab/delete
           if (v is Map<String, dynamic>) {
             final g = GrabStatus.fromJson(v);
+            // Just-cancelled row: ignore a status that still says it's here (removal hasn't propagated),
+            // so the optimistic Download isn't reverted to Cancel. Clear the guard once it's actually gone
+            // or the grace lapses (a cancel that truly failed then correctly flips back to Cancel).
+            final cancelledAt = _cancelledAt[k];
+            if (cancelledAt != null) {
+              final stillHere = g.status == 'downloading' || g.status == 'completed' || g.status == 'sending';
+              if (stillHere && DateTime.now().difference(cancelledAt) < _cancelGrace) return;
+              _cancelledAt.remove(k);
+            }
             next[k] = _Dl(
               g.status,
               progress: g.progress > 1.0 ? g.progress / 100.0 : g.progress,
@@ -400,6 +416,7 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
 
   Future<void> _onGrab(TorrentRelease rel) async {
     final k = _keyOf(rel);
+    _cancelledAt.remove(k); // a fresh grab clears any lingering cancel-suppression for this row
     setState(() => _dl = {..._dl, k: const _Dl('sending')});
     try {
       final hash = await _service.grabReleaseResult(
@@ -426,6 +443,7 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
     final k = _keyOf(rel);
     final hash = _dl[k]?.hash;
     _statusMemo.remove(k); // forget it so a reopen shows Download again, not Cancel
+    _cancelledAt[k] = DateTime.now(); // suppress a stale 'still downloading' poll until removal propagates
     setState(() => _dl = {..._dl}..remove(k)); // back to Download immediately
     try {
       await _service.cancelGrab(hash: hash, key: k);
