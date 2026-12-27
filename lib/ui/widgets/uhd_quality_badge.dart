@@ -1,17 +1,16 @@
 import 'package:flutter/material.dart';
 
-// "Ultra HD symbol" style quality badge: the resolution set large on the left with a small two-line
-// descriptor on the right ("4K ULTRA HD", "1080 FULL HD", "720 HD READY"), inside a glossy metallic
+// "Ultra HD symbol" style quality badge: the resolution set large on top with a small single-line
+// descriptor beneath it ("4K / ULTRA HD", "1080 / FULL HD", "720 / HD"), inside a glossy metallic
 // rounded badge — gold for 4K, silver for 1080p/1440p, bronze for 720p. Recreated as a vector (no raster
 // asset) so it scales crisply. Trial widget wired only into the 1TamilMV catalog for now.
 class _UhdTier {
-  final String big; // large left label
-  final String top; // small descriptor line 1
-  final String bottom; // small descriptor line 2 (may be empty)
+  final String big; // large top label
+  final String sub; // small descriptor line (may be empty)
   final List<Color> gradient; // diagonal metallic stops (light → mid → dark)
   final Color text;
   final Color edge;
-  const _UhdTier(this.big, this.top, this.bottom, this.gradient, this.text, this.edge);
+  const _UhdTier(this.big, this.sub, this.gradient, this.text, this.edge);
 }
 
 const List<Color> _goldG = [Color(0xFFFFF4C2), Color(0xFFEBC55A), Color(0xFFB07D12)];
@@ -26,43 +25,44 @@ const Color _slateText = Color(0xFF1E2430), _slateEdge = Color(0xFFDCE2EA);
 
 _UhdTier _tierFor(String? resolution) {
   final r = (resolution ?? '').toLowerCase().trim();
-  if (r == '8k') return const _UhdTier('8K', 'ULTRA', 'HD', _goldG, _goldText, _goldEdge);
+  if (r == '8k') return const _UhdTier('8K', 'ULTRA HD', _goldG, _goldText, _goldEdge);
   if (r == '4k' || r == '2160p' || r == '2160i' || r == 'uhd') {
-    return const _UhdTier('4K', 'ULTRA', 'HD', _goldG, _goldText, _goldEdge);
+    return const _UhdTier('4K', 'ULTRA HD', _goldG, _goldText, _goldEdge);
   }
   if (r == '1440p' || r == '1440i' || r == '2k') {
-    return const _UhdTier('1440', 'QUAD', 'HD', _silverG, _silverText, _silverEdge);
+    return const _UhdTier('1440', 'QUAD HD', _silverG, _silverText, _silverEdge);
   }
   if (r == '1080p' || r == '1080i' || r == 'fhd') {
-    return const _UhdTier('1080', 'FULL', 'HD', _silverG, _silverText, _silverEdge);
+    return const _UhdTier('1080', 'FULL HD', _silverG, _silverText, _silverEdge);
   }
   if (r == '720p' || r == '720i' || r == 'hd') {
-    return const _UhdTier('720', 'HD', 'READY', _bronzeG, _bronzeText, _bronzeEdge);
+    return const _UhdTier('720', 'HD', _bronzeG, _bronzeText, _bronzeEdge);
   }
-  if (r == '480p' || r == '480i' || r == 'sd' || r.isEmpty) {
-    return const _UhdTier('480', 'SD', '', _slateG, _slateText, _slateEdge);
+  if (r == '480p' || r == '480i') {
+    return const _UhdTier('480', 'SD', _slateG, _slateText, _slateEdge);
+  }
+  if (r == 'sd' || r.isEmpty) {
+    return const _UhdTier('SD', '', _slateG, _slateText, _slateEdge);
   }
   // Unknown token: show it as the big label with no descriptor.
-  return _UhdTier((resolution ?? '').toUpperCase(), '', '', _slateG, _slateText, _slateEdge);
+  return _UhdTier((resolution ?? '').toUpperCase(), '', _slateG, _slateText, _slateEdge);
 }
 
 class UhdQualityBadge extends StatelessWidget {
   final String? resolution;
-  // Scales the whole badge; 1.0 ≈ 28px tall (poster corner). Use smaller for inline chip rows later.
+  // Scales the whole badge; 1.0 ≈ the poster-corner size. Use smaller for inline chip rows later.
   final double scale;
   const UhdQualityBadge({super.key, required this.resolution, this.scale = 1.0});
 
   @override
   Widget build(BuildContext context) {
     final t = _tierFor(resolution);
-    final hasSub = t.top.isNotEmpty;
-    final double h = 28 * scale;
+    final hasSub = t.sub.isNotEmpty;
     final double bigSize = (t.big.length >= 4 ? 13.0 : 15.0) * scale;
-    final double subSize = 6.5 * scale;
+    final double subSize = 7.0 * scale;
 
     return Container(
-      height: h,
-      padding: EdgeInsets.symmetric(horizontal: 7 * scale),
+      padding: EdgeInsets.symmetric(horizontal: 8 * scale, vertical: 3 * scale),
       decoration: BoxDecoration(
         gradient: LinearGradient(
           begin: Alignment.topLeft,
@@ -78,13 +78,13 @@ class UhdQualityBadge extends StatelessWidget {
       ),
       child: Stack(
         children: [
-          // Glossy top sheen — the "shiny metal" highlight.
+          // Glossy top sheen — the "shiny metal" highlight across the upper edge.
           Positioned(
-            left: 2 * scale,
-            right: 2 * scale,
-            top: 2 * scale,
+            left: 1 * scale,
+            right: 1 * scale,
+            top: 1 * scale,
             child: Container(
-              height: h * 0.34,
+              height: 8 * scale,
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(5 * scale),
                 gradient: LinearGradient(
@@ -98,60 +98,34 @@ class UhdQualityBadge extends StatelessWidget {
               ),
             ),
           ),
-          Center(
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Text(
+                t.big,
+                style: TextStyle(
+                  fontSize: bigSize,
+                  fontWeight: FontWeight.w900,
+                  height: 1.0,
+                  letterSpacing: -0.3,
+                  color: t.text,
+                ),
+              ),
+              if (hasSub) ...[
+                SizedBox(height: 1.5 * scale),
                 Text(
-                  t.big,
+                  t.sub,
                   style: TextStyle(
-                    fontSize: bigSize,
-                    fontWeight: FontWeight.w900,
+                    fontSize: subSize,
+                    fontWeight: FontWeight.w800,
                     height: 1.0,
-                    letterSpacing: -0.3,
+                    letterSpacing: 0.6,
                     color: t.text,
                   ),
                 ),
-                if (hasSub) ...[
-                  SizedBox(width: 4 * scale),
-                  // Thin divider between the resolution and the descriptor (the UHD-symbol look).
-                  Container(
-                    width: 1,
-                    height: h * 0.52,
-                    color: t.text.withValues(alpha: 0.35),
-                  ),
-                  SizedBox(width: 4 * scale),
-                  Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        t.top,
-                        style: TextStyle(
-                          fontSize: subSize,
-                          fontWeight: FontWeight.w800,
-                          height: 1.05,
-                          letterSpacing: 0.4,
-                          color: t.text,
-                        ),
-                      ),
-                      if (t.bottom.isNotEmpty)
-                        Text(
-                          t.bottom,
-                          style: TextStyle(
-                            fontSize: subSize,
-                            fontWeight: FontWeight.w800,
-                            height: 1.05,
-                            letterSpacing: 0.4,
-                            color: t.text,
-                          ),
-                        ),
-                    ],
-                  ),
-                ],
               ],
-            ),
+            ],
           ),
         ],
       ),
