@@ -14,6 +14,7 @@ import '../../widgets/local_search_field.dart';
 import '../../widgets/media_card.dart';
 import '../../widgets/navigation_layout.dart';
 import '../../widgets/picker/torrent_picker_dialog.dart';
+import '../../widgets/quality_badge.dart';
 
 // Flutter port of the TV SeerrIndexerCatalog (tv-client views/SeerrIndexerCatalog). A library-styled
 // view of ONE indexer's pre-scraped catalog (e.g. 1TamilMV): header (name + item count), a toolbar
@@ -475,7 +476,7 @@ class _CatalogCardState extends State<_CatalogCard> {
                           Positioned(
                             top: 8,
                             left: 8,
-                            child: _QualityBadge(quality: item.quality!),
+                            child: QualityBadge(resolution: item.quality!),
                           ),
                         if (item.rating != null && item.rating! > 0)
                           Positioned(
@@ -517,43 +518,6 @@ class _CatalogCardState extends State<_CatalogCard> {
           ),
         ),
       ),
-    );
-  }
-}
-
-// Gold 4K / silver 1080p badge (else a plain quality pill), matching the TV QualityBadge.
-class _QualityBadge extends StatelessWidget {
-  final String quality;
-  const _QualityBadge({required this.quality});
-
-  @override
-  Widget build(BuildContext context) {
-    final q = quality.toLowerCase();
-    final is4k = q.contains('4k') || q.contains('2160') || q.contains('uhd');
-    final is1080 = q.contains('1080');
-    final Color fg = is4k
-        ? const Color(0xFFE6B422) // gold
-        : is1080
-            ? const Color(0xFFCFD4DA) // silver
-            : Colors.white;
-    final label = is4k ? '4K' : (is1080 ? '1080p' : quality);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.6),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(
-            color: (is4k || is1080) ? fg : Colors.white.withValues(alpha: 0.25),
-            width: 1.5),
-      ),
-      child: Text(label,
-          style: TextStyle(
-              color: fg,
-              fontSize: 12,
-              fontWeight: FontWeight.w700,
-              shadows: const [
-                Shadow(color: Colors.black, blurRadius: 2, offset: Offset(0, 1)),
-              ])),
     );
   }
 }

@@ -18,6 +18,7 @@ import '../../navigation/destinations.dart';
 import '../action_pill_button.dart';
 import '../detail_glyph.dart';
 import '../local_search_field.dart';
+import '../quality_badge.dart';
 import '../version_chooser.dart';
 
 // "Pick a Torrent" — a faithful Flutter port of the TV app's SelectTorrentPopup
@@ -692,7 +693,7 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
         ],
         if (_maxQuality != null) ...[
           const SizedBox(width: 10),
-          _MaxQualityBadge(quality: _maxQuality!),
+          QualityBadge(resolution: _maxQuality!),
         ],
         const SizedBox(width: 10),
         // Circular icon that expands into a labeled pill on hover/focus (the TV ActionButton).
@@ -914,36 +915,6 @@ class _TorrentPickerDialogState extends State<TorrentPickerDialog> {
 }
 
 // ---- row -----------------------------------------------------------------------------------------
-
-// Gold 4K / silver 1080p pill for the header's "best quality available" (mirrors the catalog badge).
-class _MaxQualityBadge extends StatelessWidget {
-  final String quality;
-  const _MaxQualityBadge({required this.quality});
-
-  @override
-  Widget build(BuildContext context) {
-    final q = quality.toLowerCase();
-    final is4k = q.contains('4k') || q.contains('2160') || q.contains('uhd');
-    final is1080 = q.contains('1080');
-    final Color fg = is4k
-        ? const Color(0xFFE6B422)
-        : is1080
-            ? const Color(0xFFCFD4DA)
-            : Colors.white;
-    final label = is4k ? '4K' : (is1080 ? '1080p' : quality);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-      decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.5),
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(
-            color: (is4k || is1080) ? fg : Colors.white.withValues(alpha: 0.25), width: 1.5),
-      ),
-      child: Text(label,
-          style: TextStyle(color: fg, fontSize: 12, fontWeight: FontWeight.w700)),
-    );
-  }
-}
 
 class _TorrentRow extends StatelessWidget {
   final ColorScheme cs;
