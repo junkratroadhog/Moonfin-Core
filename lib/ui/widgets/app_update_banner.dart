@@ -7,6 +7,7 @@ import 'package:moonfin_design/moonfin_design.dart';
 import '../../data/services/app_update_service.dart';
 import '../../l10n/app_localizations.dart';
 import '../../util/platform_detection.dart';
+import 'app_update_dialog.dart';
 import 'status_banner_pill.dart';
 
 /// Floating glass pill announcing a newer GitHub release. Mirrors the offline
@@ -70,6 +71,13 @@ class _AppUpdateBannerState extends State<AppUpdateBanner>
           GetIt.instance<AppUpdateService>().checkForUpdateIfDue;
       final update = await check();
       if (!mounted || update == null) return;
+      // Phone/desktop: a persistent MODAL popup (Download / release notes / Later) so the update can't be
+      // missed. The old 7-second auto-dismiss pill flashed and vanished, which is why it "never showed".
+      // TV keeps the pill — a modal would steal d-pad focus from the content underneath.
+      if (!PlatformDetection.useLeanbackUi) {
+        if (context.mounted) await showAppUpdateDialog(context, update);
+        return;
+      }
       setState(() => _update = update);
       _entrance.forward();
       _autoDismissTimer = Timer(_autoDismissDuration, _dismiss);
