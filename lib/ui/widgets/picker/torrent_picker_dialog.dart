@@ -1255,9 +1255,15 @@ class _SpinnerState extends State<_Spinner> with SingleTickerProviderStateMixin 
       );
 }
 
-// The "grab is being submitted" indicator: a download arrow repeatedly flowing DOWN into the tray /
-// flatline at its tip, looping until the grab lands (then the row flips to the Cancel+progress pill).
-// Replaces the old wobbly rotating-glyph spinner.
+// The app's canonical download glyph (DetailIconPaths.download) is TWO subpaths — the arrow (top) and the
+// tray / open box (bottom). Split here so the animation moves ONLY the arrow while the tray stays put.
+const String _dlArrowPath = 'M480-320 280-520l56-58 104 104v-326h80v326l104-104 56 58-200 200Z';
+const String _dlTrayPath =
+    'M240-160q-33 0-56.5-23.5T160-240v-120h80v120h480v-120h80v120q0 33-23.5 56.5T800-160H240Z';
+
+// The "grab is being submitted" indicator: the download arrow repeatedly flows DOWN into the static tray,
+// looping until the grab lands (then the row flips to the Cancel+progress pill). Uses the app's own
+// download glyph (arrow + tray), animating the arrow only.
 class _DownloadingGlyph extends StatefulWidget {
   final Color color;
   final double size;
@@ -1279,24 +1285,33 @@ class _DownloadingGlyphState extends State<_DownloadingGlyph>
   }
 
   @override
-  Widget build(BuildContext context) => AnimatedBuilder(
-        animation: _c,
-        builder: (context, _) {
-          // The app's STANDARD download glyph (same icon as the Download button), nudged downward on a
-          // loop — fades in near the top, slides down, fades out at the bottom — reading as "downloading"
-          // without a bespoke, differently-drawn arrow.
-          final t = _c.value;
-          final travel = Curves.easeIn.transform(t);
-          final dy = (-0.16 + 0.40 * travel) * widget.size;
-          final a = t < 0.14 ? t / 0.14 : (t > 0.72 ? (1 - t) / 0.28 : 1.0);
-          return Opacity(
-            opacity: a.clamp(0.0, 1.0),
-            child: Transform.translate(
-              offset: Offset(0, dy),
-              child: DetailGlyph(DetailIconPaths.download, size: widget.size, color: widget.color),
-            ),
-          );
-        },
+  Widget build(BuildContext context) => SizedBox(
+        width: widget.size,
+        height: widget.size,
+        child: AnimatedBuilder(
+          animation: _c,
+          builder: (context, _) {
+            // Static tray (the open box) + the arrow sliding down into it on a loop: fades in up top,
+            // descends, fades out as it meets the tray — the download glyph's OWN arrow, tray held stable.
+            final t = _c.value;
+            final travel = Curves.easeIn.transform(t);
+            final dy = (-0.16 + 0.40 * travel) * widget.size;
+            final a = t < 0.14 ? t / 0.14 : (t > 0.72 ? (1 - t) / 0.28 : 1.0);
+            return Stack(
+              alignment: Alignment.center,
+              children: [
+                DetailGlyph(_dlTrayPath, size: widget.size, color: widget.color), // tray — never moves
+                Opacity(
+                  opacity: a.clamp(0.0, 1.0),
+                  child: Transform.translate(
+                    offset: Offset(0, dy),
+                    child: DetailGlyph(_dlArrowPath, size: widget.size, color: widget.color),
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
       );
 }
 
