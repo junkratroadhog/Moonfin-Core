@@ -25,25 +25,19 @@ const Color _slateText = Color(0xFF1E2430), _slateEdge = Color(0xFFDCE2EA);
 
 _UhdTier _tierFor(String? resolution) {
   final r = (resolution ?? '').toLowerCase().trim();
-  if (r == '8k') return const _UhdTier('8K', 'ULTRA HD', _goldG, _goldText, _goldEdge);
-  if (r == '4k' || r == '2160p' || r == '2160i' || r == 'uhd') {
-    return const _UhdTier('4K', 'ULTRA HD', _goldG, _goldText, _goldEdge);
-  }
-  if (r == '1440p' || r == '1440i' || r == '2k') {
-    return const _UhdTier('1440', 'QUAD HD', _silverG, _silverText, _silverEdge);
-  }
-  if (r == '1080p' || r == '1080i' || r == 'fhd') {
-    return const _UhdTier('1080', 'FULL HD', _silverG, _silverText, _silverEdge);
-  }
-  if (r == '720p' || r == '720i' || r == 'hd') {
-    return const _UhdTier('720', 'HD', _bronzeG, _bronzeText, _bronzeEdge);
-  }
-  if (r == '480p' || r == '480i') {
-    return const _UhdTier('480', 'SD', _slateG, _slateText, _slateEdge);
-  }
-  if (r == 'sd' || r.isEmpty) {
-    return const _UhdTier('SD', '', _slateG, _slateText, _slateEdge);
-  }
+  // Match the resolution as a SUBSTRING, not an exact token — so a compound quality string from Radarr/
+  // Prowlarr ("WEBDL-2160p", "Bluray-1080p") still resolves to the clean tier instead of showing raw.
+  // Order matters: check the highest resolution first. Checked high→low with bare 'hd'/'sd' last to avoid
+  // colliding with 'uhd'/'fhd'/'qhd'.
+  bool has(List<String> toks) => toks.any((t) => r.contains(t));
+  if (has(['4320', '8k'])) return const _UhdTier('8K', 'ULTRA HD', _goldG, _goldText, _goldEdge);
+  if (has(['2160', '4k', 'uhd'])) return const _UhdTier('4K', 'ULTRA HD', _goldG, _goldText, _goldEdge);
+  if (has(['1440', 'qhd']) || r == '2k') return const _UhdTier('1440', 'QUAD HD', _silverG, _silverText, _silverEdge);
+  if (has(['1080', 'fhd'])) return const _UhdTier('1080', 'FULL HD', _silverG, _silverText, _silverEdge);
+  if (r.contains('720')) return const _UhdTier('720', 'HD', _bronzeG, _bronzeText, _bronzeEdge);
+  if (r.contains('480')) return const _UhdTier('480', 'SD', _slateG, _slateText, _slateEdge);
+  if (r == 'hd') return const _UhdTier('HD', '', _bronzeG, _bronzeText, _bronzeEdge);
+  if (r == 'sd' || r.isEmpty) return const _UhdTier('SD', '', _slateG, _slateText, _slateEdge);
   // Unknown token: show it as the big label with no descriptor.
   return _UhdTier((resolution ?? '').toUpperCase(), '', _slateG, _slateText, _slateEdge);
 }
