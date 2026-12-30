@@ -78,6 +78,13 @@ class AppUpdateService {
   final PreferenceStore _store;
   final UserPreferences _userPreferences;
 
+  /// Record that the user was actually SHOWN the prompt for [version] — called by the UI AFTER the
+  /// dialog/banner renders, never at detection. This is what makes the "don't nag again" suppression
+  /// safe: a prompt that never rendered leaves this unset, so the next launch re-offers it.
+  Future<void> markNotified(String version) async {
+    await _store.setString(_lastNotifiedVersionKey, version);
+  }
+
   Future<DesktopUpdateInfo?> checkForUpdateIfDue() async {
     final result = await _checkForUpdate(
       enforceCooldown: true,
@@ -152,14 +159,15 @@ class AppUpdateService {
       }
     }
 
-    await _store.setInt(_lastCheckMsKey, now.millisecondsSinceEpoch);
-
     final release = await _fetchLatestRelease();
     if (release == null) {
+      // Do NOT burn the 24h cooldown on a failed fetch — let the next launch retry.
       return const DesktopUpdateCheckResult(
         status: DesktopUpdateCheckStatus.checkFailed,
       );
     }
+    // Only a SUCCESSFUL check starts the cooldown.
+    await _store.setInt(_lastCheckMsKey, now.millisecondsSinceEpoch);
 
     final currentVersion = await _currentAppVersion();
     if (!_isNewerVersion(release.version, currentVersion)) {
@@ -176,8 +184,8 @@ class AppUpdateService {
       );
     }
 
-    await _store.setString(_lastNotifiedVersionKey, release.version);
-
+    // NOTE: we do NOT latch "notified" here. The UI calls markNotified() only AFTER the prompt actually
+    // renders — so a show that throws/races (the Windows no-popup RCA) can't suppress the update forever.
     final asset = _selectAsset(release.assets);
     return DesktopUpdateCheckResult(
       status: DesktopUpdateCheckStatus.updateAvailable,

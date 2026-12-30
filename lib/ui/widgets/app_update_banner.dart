@@ -51,8 +51,12 @@ class _AppUpdateBannerState extends State<AppUpdateBanner>
       curve: Curves.easeOutCubic,
       reverseCurve: Curves.easeInCubic,
     );
+    // Delay the first check so the root navigator/overlay is reliably ready — on desktop cold-start the
+    // immediate post-frame callback could fire before a dialog can be pushed.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_check());
+      Future.delayed(const Duration(seconds: 2), () {
+        if (mounted) unawaited(_check());
+      });
     });
   }
 
@@ -71,17 +75,29 @@ class _AppUpdateBannerState extends State<AppUpdateBanner>
           GetIt.instance<AppUpdateService>().checkForUpdateIfDue;
       final update = await check();
       if (!mounted || update == null) return;
+      // Latch "notified" ONLY after the prompt has actually rendered — never at detection — so a show that
+      // never happened can't suppress the update forever (the Windows no-popup RCA).
+      void markSeen() {
+        if (GetIt.instance.isRegistered<AppUpdateService>()) {
+          unawaited(GetIt.instance<AppUpdateService>().markNotified(update.version));
+        }
+      }
       // Phone/desktop: a persistent MODAL popup (Download / release notes / Later) so the update can't be
-      // missed. The old 7-second auto-dismiss pill flashed and vanished, which is why it "never showed".
-      // TV keeps the pill — a modal would steal d-pad focus from the content underneath.
+      // missed. TV keeps the pill — a modal would steal d-pad focus from the content underneath.
       if (!PlatformDetection.useLeanbackUi) {
-        if (context.mounted) await showAppUpdateDialog(context, update);
+        if (!context.mounted) return;   // don't mark seen if we can't show it → retry next launch
+        await showAppUpdateDialog(context, update);
+        markSeen();
         return;
       }
       setState(() => _update = update);
       _entrance.forward();
       _autoDismissTimer = Timer(_autoDismissDuration, _dismiss);
-    } catch (_) {}
+      markSeen();
+    } catch (e, st) {
+      // No longer silent: a failure here leaves "notified" UNSET, so the next launch retries.
+      debugPrint('AppUpdateBanner: update check/show failed: $e\n$st');
+    }
   }
 
   Future<void> _dismiss() async {
