@@ -34,10 +34,17 @@ jobs:
     steps:
       - name: Resolve run id + notes
         id: meta
+        # Pass untrusted strings (release notes / commit message) via env, NOT inline ${{ }} inside the
+        # shell script — an apostrophe in the notes (e.g. "'Unable to retrieve movie'") would otherwise
+        # break out of the single-quoted bash string and run as a command (exit 127). See GitHub's
+        # script-injection guidance.
+        env:
+          INPUT_NOTES: ${{ inputs.notes }}
+          COMMIT_MSG: ${{ github.event.workflow_run.head_commit.message }}
         run: |
           echo "run_id=${{ inputs.run_id || github.event.workflow_run.id }}" >> "$GITHUB_OUTPUT"
-          notes='${{ inputs.notes }}'
-          [ -n "$notes" ] || notes='${{ github.event.workflow_run.head_commit.message }}'
+          notes="$INPUT_NOTES"
+          [ -n "$notes" ] || notes="$COMMIT_MSG"
           printf 'notes=%s\n' "$(printf '%s' "$notes" | head -1)" >> "$GITHUB_OUTPUT"
 
       - name: Download Windows artifact
