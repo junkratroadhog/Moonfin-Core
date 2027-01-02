@@ -1,7 +1,7 @@
 name: moonfin
 description: "Moonfin - Jellyfin & Emby media client for mobile, tablet, and desktop"
 publish_to: 'none'
-version: 3.0.13+30000169
+version: 3.0.14+30000170
 
 moonfin:
   android_tv_version: 3.0.0
