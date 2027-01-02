@@ -978,11 +978,13 @@ class TerfinHttpClient {
   }
 }
 
-// Absorbs the intermittent Jellyseerr→TMDB failures behind the discover feeds — an occasional upstream
-// 5xx or a dropped connection that succeeds on a repeat (exactly what a manual "Retry" does). Retries
-// GET requests to discover paths up to twice with a short backoff so a transient blip never surfaces as
-// "unable to retrieve" on the discover page. An attempt counter in RequestOptions.extra bounds it so it
-// can never loop. Only discover reads are retried — mutations (request/watchlist writes) are untouched.
+// Absorbs the intermittent Jellyseerr→TMDB failures behind EVERY read — an occasional upstream 5xx or a
+// dropped connection that succeeds on a repeat (exactly what a manual "Retry" does). Retries ANY GET up to
+// twice with a short backoff so a transient blip never surfaces as "unable to retrieve" — on the discover
+// grid OR a detail/credits/collection page (clicking a poster opens `movie/{id}`, which is NOT a
+// `/discover/` path, so the old discover-only guard left detail reads exposed — the RCA for the recurring
+// "unable to retrieve movie"). An attempt counter in RequestOptions.extra bounds it so it can never loop.
+// Only GETs are retried; mutations (request/watchlist writes) are POST/PUT/DELETE → inherently excluded.
 class _RetryInterceptor extends Interceptor {
   _RetryInterceptor(this._dio);
   final Dio _dio;
@@ -990,7 +992,6 @@ class _RetryInterceptor extends Interceptor {
 
   bool _retryable(RequestOptions o, int? status) =>
       o.method.toUpperCase() == 'GET' &&
-      o.path.contains('/discover/') &&
       (status == null || status >= 500 || status == 429);
 
   Future<Response?> _retry(RequestOptions o) async {
