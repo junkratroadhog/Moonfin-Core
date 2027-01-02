@@ -70,27 +70,38 @@ class _AppUpdateBannerState extends State<AppUpdateBanner>
 
   Future<void> _check() async {
     try {
-      final check =
-          widget.checkForUpdate ??
-          GetIt.instance<AppUpdateService>().checkForUpdateIfDue;
-      final update = await check();
+      DesktopUpdateInfo? update;
+      if (widget.checkForUpdate != null) {
+        update = await widget.checkForUpdate!();
+      } else {
+        // Detailed variant so a no-prompt decision is LOGGED (store-managed / disabled / up-to-date /
+        // check-failed / rate-limited) instead of failing silently — makes "why didn't the popup show"
+        // diagnosable from logs rather than guesswork.
+        final result =
+            await GetIt.instance<AppUpdateService>().checkForUpdateIfDueDetailed();
+        update = result.update;
+        if (update == null) {
+          debugPrint('AppUpdateBanner: no prompt — status=${result.status.name}');
+        }
+      }
       if (!mounted || update == null) return;
+      final info = update; // non-null binding (closures below don't promote a nullable local)
       // Latch "notified" ONLY after the prompt has actually rendered — never at detection — so a show that
       // never happened can't suppress the update forever (the Windows no-popup RCA).
       void markSeen() {
         if (GetIt.instance.isRegistered<AppUpdateService>()) {
-          unawaited(GetIt.instance<AppUpdateService>().markNotified(update.version));
+          unawaited(GetIt.instance<AppUpdateService>().markNotified(info.version));
         }
       }
       // Phone/desktop: a persistent MODAL popup (Download / release notes / Later) so the update can't be
       // missed. TV keeps the pill — a modal would steal d-pad focus from the content underneath.
       if (!PlatformDetection.useLeanbackUi) {
         if (!context.mounted) return;   // don't mark seen if we can't show it → retry next launch
-        await showAppUpdateDialog(context, update);
+        await showAppUpdateDialog(context, info);
         markSeen();
         return;
       }
-      setState(() => _update = update);
+      setState(() => _update = info);
       _entrance.forward();
       _autoDismissTimer = Timer(_autoDismissDuration, _dismiss);
       markSeen();

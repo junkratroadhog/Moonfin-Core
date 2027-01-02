@@ -86,12 +86,20 @@ class AppUpdateService {
   }
 
   Future<DesktopUpdateInfo?> checkForUpdateIfDue() async {
-    final result = await _checkForUpdate(
-      enforceCooldown: true,
+    return (await checkForUpdateIfDueDetailed()).update;
+  }
+
+  /// Launch check. Respects the user's on/off toggle, but is NOT throttled by the 24h cooldown or the
+  /// once-per-version latch — so the prompt re-appears on each fresh launch while a newer version exists,
+  /// until the user updates ("once per launch-session, until updated"). The banner runs this exactly once
+  /// per launch, so it can never nag mid-session. Returns the full result so the caller can log WHY it
+  /// didn't prompt (store-managed / disabled / up-to-date) instead of failing silently.
+  Future<DesktopUpdateCheckResult> checkForUpdateIfDueDetailed() {
+    return _checkForUpdate(
+      enforceCooldown: false,
       respectNotificationPreference: true,
-      suppressIfAlreadyNotified: true,
+      suppressIfAlreadyNotified: false,
     );
-    return result.update;
   }
 
   Future<DesktopUpdateInfo?> checkForUpdateNow() async {
